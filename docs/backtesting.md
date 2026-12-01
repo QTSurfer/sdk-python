@@ -99,3 +99,10 @@ transforms and metadata.
 
 Walk-forward changes the operation into per-fold optimize-then-score validation. Its rows represent
 folds rather than parameter-grid positions.
+
+
+A strategy that detaches its source ends a backtest or sweep trial with the results read so far.
+The result is `Completed`, and its processed point count can be below the planned size.
+Detaching leaves orders and positions as they were. For entry sizing, the configured percentage
+applies to the account's funds, capped by the available balance. Strategy code can override the
+percentage for an individual entry.

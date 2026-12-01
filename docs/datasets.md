@@ -210,8 +210,10 @@ place a new dataset directly in a collection. With no filter, `list_datasets` li
 datasets across collections and the root. Dataset names are unique across the account.
 Use `get_collections` or `get_collection` to inspect counts, `update_collection` to rename
 or clear a description, and `delete_collection` to return its datasets to the root.
-A full collection quota raises `QTSError` with `reason == "COLLECTIONS_LIMIT"` and
-`retryable == False`. Collection operations use the same dataset scopes as other dataset calls.
+The account's `max_collections` is its plan quota. Reaching it raises `QTSError` with `PLAN_LIMIT`
+and `retryable=False`. The higher platform ceiling still reports `COLLECTIONS_LIMIT`.
+Existing collections are kept after a downgrade, and you can rename or delete them and move
+datasets while at the limit. Collection operations use the same scopes as other dataset calls.
 
 The dataset's `meta` map describes its creation, including source and range for imports.
 For exchange imports, compare the range to `session.get_account().max_cex_import_range_hours`.

@@ -126,6 +126,10 @@ The feed emits one candle per second, including flat candles for seconds without
 A DEX signal can expose the pool address or token mint as `instrument.id`.
 Attachments default to resolving a pool's pair on its first candle. Pass
 `resolve_instrument=False` for immediate attachment with an instrument based on the pool address.
+Attachments can expose the notice's `data`, and `transitions` shows their state changes ordered
+from oldest to newest. A DEX source that stops delivering can detach with reason `NO_DATA`.
+A rejected DEX attachment leaves a waiting run available for another source.
+
 A strategy can also detach its own source. Its attachment ends as `DETACHED` with reason
 `STRATEGY`; the REST signal history records a `system` signal with kind `DETACH`.
 
@@ -137,12 +141,44 @@ release is published.
 
 ## Run IDs and stream URLs
 
-The API client adds `get_live_run(run_id)`, `rotate_live_stream(run_id)`, and
-`revoke_live_stream(run_id)`, plus `stats`, `gate`, and `warm_from` on the generated live-run models.
-The high-level SDK does not wrap those run-ID and stream-management operations yet; call them through
-the generated client with `session.call(...)`. This keeps the workflow surface stable while the
-SDK has no managed WebSocket connection. AsyncAPI `history` is a WebSocket operation, so it is not
-available through the REST API client either.
+`get_live_run(run_id)` reads one of your runs by its canonical ID, including old and stopped runs.
+`get_live_run_snapshot(run_id, if_none_match=None)` also exposes the response ETag. Keep the ETag
+with the cached snapshot. On an unchanged response, `not_modified` is true and `run` is `None`;
+continue using the cached snapshot.
+
+```python
+snapshot = session.get_live_run_snapshot(run.run_id)
+poll = session.get_live_run_snapshot(run.run_id, if_none_match=snapshot.etag)
+current = snapshot.run if poll.not_modified else poll.run
+```
+
+The generated client still exposes `rotate_live_stream` and `revoke_live_stream` for managing
+secret URLs. AsyncAPI `history` requires a WebSocket connection outside this Python SDK.
+
+## Deliveries, instruments, and closed trades
+
+`get_live_run_deliveries(run_id, status=None, cursor=None, limit=None)` reads what the run received
+from its subscriptions. Filter by one or more comma-separated statuses such as `ATTACHED,REFUSED`.
+Delivery records identify the channel and subscription behind them.
+`get_live_run_instruments(run_id, cursor=None, limit=None)` returns current instruments first,
+then instruments the run previously read. `get_live_run_trades(run_id, instrument=None,
+instrument_id=None, cursor=None, limit=None)` reads closed paper trades, newest first. The default
+page sizes are 20 for deliveries and trades and 50 for instruments.
+
+```python
+deliveries = session.get_live_run_deliveries(run.run_id, limit=20)
+instruments = session.get_live_run_instruments(run.run_id)
+trades = session.get_live_run_trades(run.run_id, instrument="ETH/USDT")
+
+if trades is not None:
+    for trade in trades.trades:
+        print(trade.trade_id, trade.instrument.symbol, trade.pnl)
+    next_trades = session.get_next_live_run_trades(run.run_id, trades)
+```
+
+The matching `get_next_live_run_deliveries`, `get_next_live_run_instruments`, and
+`get_next_live_run_trades` helpers follow a page's next link with its filters. They return
+`None` when no next link exists. An empty page can still have a continuation.
 
 ### Simulate paper fills
 
@@ -268,21 +304,26 @@ to deliver the command.
 
 ## Retained signals
 
-`get_live_signals(run_id, since_ms=None, instrument=None, signal_type=None, cursor=None, limit=None)` returns
-oldest-first signals. Request `signal_type="system"` explicitly to read strategy detach
-records. These records are only available through REST. `signal_type="paper"` selects paper events when the run uses `paper.output=MIX`.
-`cursor` takes precedence over `since_ms`; deduplicate `signal_id` when
-combining history and real-time delivery. If a cursor expires, restart without it and use
-`available_since_ms` as the earliest readable point.
+`get_live_signals` returns oldest-first signals by default. Set `order="desc"` to read newest
+first. In addition to `since_ms`, `instrument` and `signal_type`, supply comma-separated
+`instrument_id` and `kind` values to filter by instrument ID and signal kind. The default
+`limit` is 20 and the maximum is 500. Request `signal_type="system"` to read strategy detach
+records through REST, or `signal_type="paper"` for paper events when output is mixed.
+
+A filtered page can be short and still have a next link. A running run may briefly hold an empty
+ascending read while waiting for a signal. Descending reads return immediately. Pause after an
+empty read instead of immediately polling again. `available_since_ms` can be unset when no history
+is retained yet.
 
 ```python
-page = session.get_live_signals(run.run_id, instrument="ETH/USDT", limit=100)
-for signal in page.signals:
-    print(signal.signal_id, signal.kind)
-
-next_page = session.get_next_live_signals(run.run_id, page)
+page = session.get_live_signals(run.run_id, instrument="ETH/USDT", order="desc", limit=100)
+if page is not None:
+    for signal in page.signals:
+        print(signal.signal_id, signal.kind)
+    next_page = session.get_next_live_signals(run.run_id, page)
 ```
 
-The continuation helper retains `since_ms`, `instrument`, `signal_type`, and `limit`. `get_live()`
-also carries optional `reason` text when the platform stopped or failed a run; treat unrecognised
-reason text as an opaque explanation, not a value to parse.
+The continuation helper follows the server's cursor and preserves its order and filters. Deduplicate
+`signal_id` when combining history and real-time delivery. If a cursor expires, catch
+`QTSLiveSignalCursorExpiredError` and restart without the cursor, using its `available_since_ms`
+when provided.

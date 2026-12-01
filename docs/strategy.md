@@ -42,7 +42,10 @@ run is already active, so use the message to distinguish that case.
 
 `validate_strategy(strategy_id)` is idempotent; a response that did not queue work is not itself a
 pass verdict. `get_strategy(strategy_id)` returns the state and latest validation verdict. Poll it
-with an application deadline while validation is pending.
+with an application deadline while validation is pending. When available, `declared_properties`
+lists the strategy parameters from the latest compilation. Each property can report its scalar
+`type_` and whether it is `built_in`. Older registrations can omit those fields. Re-registering the
+same source fills them in. Built-in properties remain valid sweep keys.
 
 ```python
 outcome = session.validate_strategy(compiled.strategy_id)

@@ -24,7 +24,7 @@ print("API key expires at:", account.api_key_expires_at)
 For dataset imports, `max_import_range_hours` covers DEX pools and
 `max_cex_import_range_hours` covers exchange history. `max_concurrent_imports` caps
 queued and running imports. When present, `max_cex_history_days` and
-`max_cex_import_instruments_per_month` describe exchange history and monthly instrument quotas.
+`max_cex_import_instruments_per_month` describe exchange history and monthly instrument quotas. `max_collections` is the plan's collection count limit.
 
 ## Read current usage
 

@@ -1,6 +1,6 @@
 # API coverage
 
-This update targets API spec **0.128.70** through `qtsurfer-api-client==0.128.70`.
+This update targets API spec **0.128.81** through `qtsurfer-api-client==0.128.81`.
 Every OpenAPI operation is accounted for below. Endpoint-only entries
 are deliberate choices, called with `session.call(...)`.
 
@@ -13,7 +13,7 @@ are deliberate choices, called with `session.call(...)`.
 | Sweeps | `sweep`, `get_sweep_result`, `get_sweep_sensitivity`, `get_sweep_run_equity_curve`, `cancel_sweep` | The caller owns pagination and polling policy. |
 | Dataset | `create_dataset`, `list_datasets(include_deleted, collection_id)`, `get_dataset`, `delete_dataset`, `open_dataset_upload`, `upload_dataset_file`, `finalize_dataset_upload`, `get_dataset_upload` | `import_dataset` and `get_dataset_import` remain generated-client operations. Managed imports use plan cadence defaults; DEX per-trade history is retained when included in plan. Deleted entries carry `deleted_at`; presigned upload bytes never carry the API token. |
 | Account | `get_account`, `get_account_usage` | `api_key_expires_at` identifies when the API key stops working; it matches `key_exp` on the token. `max_sweep_cartesian` reports the account's Cartesian sweep cap; check shared storage before retaining signals. |
-| Live Execution | `start_live`, `attach_live_source`, `detach_live_source`, `get_live`, `stop_live`, `list_live`, `list_public_live`, `update_live`, `update_live_params`, `send_live_command`, `get_live_signals`, `get_next_live_signals`, `get_live_run_paper`, `get_live_run_paper_equity`, `get_next_live_run_paper_equity` | A run can wait without a source, or read multiple sources on one feed; attachment calls report acceptance and the run reports progress. `sandbox_minutes` controls the plan-aware minimum trial length and is present on start/current-run responses. Paper simulation is opt-in; accounts can be per currency or per instrument. Paper equity exposes the shared curve contract and continuation preserves filters. `mint_live_connection_token` remains generated-client only because the SDK has no managed WebSocket client. |
+| Live Execution | `start_live`, `attach_live_source`, `detach_live_source`, `get_live`, `get_live_run`, `get_live_run_snapshot`, `stop_live`, `list_live`, `list_public_live`, `update_live`, `update_live_params`, `send_live_command`, `get_live_signals`, `get_next_live_signals`, `get_live_run_deliveries`, `get_live_run_instruments`, `get_live_run_trades`, `get_live_run_paper`, `get_live_run_paper_equity`, `get_next_live_run_paper_equity` | A run can wait without a source, or read multiple sources on one feed; attachment calls report acceptance and the run reports progress. `sandbox_minutes` controls the plan-aware minimum trial length and is present on start/current-run responses. Paper simulation is opt-in; accounts can be per currency or per instrument. Paper equity exposes the shared curve contract and continuation preserves filters. `mint_live_connection_token` remains generated-client only because the SDK has no managed WebSocket client. |
 
 The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK pins its version.
 
@@ -67,11 +67,14 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `stopLive` | `stop_live` | [Live](live.md) |
 | `listLive` | `list_live` (owned runs) | [Live](live.md) |
 | `listPublicLive` | `list_public_live` (public catalogue) | [Live](live.md) |
-| `getLiveRun` | Endpoint-only `api.live_execution.get_live_run`; specific run-id access stays at endpoint layer | [Live](live.md#run-ids-and-stream-urls) |
+| `getLiveRun` | `get_live_run`, `get_live_run_snapshot` for conditional reads | [Live](live.md#run-ids-and-stream-urls) |
 | `updateLive` | `update_live` | [Live](live.md) |
 | `updateLiveParams` | `update_live_params` accepts a mapping or generated request | [Live](live.md) |
 | `sendLiveCommand` | `send_live_command` | [Live](live.md) |
 | `getLiveRunSignals` | `get_live_signals`, `get_next_live_signals` | [Live](live.md) |
+| `listLiveRunDeliveries` | `get_live_run_deliveries`, `get_next_live_run_deliveries` | [Live](live.md#deliveries-instruments-and-closed-trades) |
+| `listLiveRunInstruments` | `get_live_run_instruments`, `get_next_live_run_instruments` | [Live](live.md#deliveries-instruments-and-closed-trades) |
+| `listLiveRunTrades` | `get_live_run_trades`, `get_next_live_run_trades` | [Live](live.md#deliveries-instruments-and-closed-trades) |
 | `getLiveRunPaper` | `get_live_run_paper` | [Live](live.md) |
 | `getLiveRunPaperEquity` | `get_live_run_paper_equity`, `get_next_live_run_paper_equity` | [Live](live.md) |
 | `rotateLiveStream` | Endpoint-only `api.live_execution.rotate_live_stream`; SDK has no managed connection | [Live](live.md#run-ids-and-stream-urls) |

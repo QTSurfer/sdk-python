@@ -16,6 +16,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, TypeVar, cast
 from urllib.parse import parse_qs, urlparse, urlsplit, urlunsplit
@@ -43,23 +44,28 @@ from qtsurfer.api.client._generated.models import (
     ExecuteBacktestBody,
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
+    GetLiveRunSignalsOrder,
     InstrumentListResponse,
     InsufficientScopeError,
     ListDatasetsResponse200,
     LiveAttachmentAccepted,
     LiveCommandResult,
+    LiveInstrumentPage,
     LiveListResponse,
     LivePaper,
     LivePaperEquityCurve,
     LiveParamsUpdateResult,
     LiveRun,
+    LiveRunDetail,
     LiveRunWithStream,
     LiveSignalPage,
+    LiveTradePage,
     PoolListResponse,
     PrepareRequest,
     PublicLiveListResponse,
     SendLiveCommandRequest,
     SendLiveCommandRequestProperties,
+    SignalDeliveryPage,
     StartLiveRequest,
     SweepSpecRequest,
     SweepSpecRequestObjective,
@@ -91,7 +97,10 @@ def _parsed_call(
     fn: Callable[[AuthenticatedClient], Response[T]],
 ) -> T | None:
     """Run a generated detailed call so the session can observe and refresh a 401."""
-    response = session.call(fn)
+    return _parsed_response(session.call(fn))
+
+
+def _parsed_response(response: Response[T]) -> T | None:
     if not 200 <= response.status_code < 300:
         error = response.parsed
         message = getattr(error, "message", None) or f"HTTP {response.status_code}"
@@ -133,6 +142,173 @@ def get_account_usage(session: AuthenticatedSession) -> AccountUsage | None:
     from qtsurfer.api.client._generated.api.account import get_account_usage
 
     return _parsed_call(session, lambda c: get_account_usage.sync_detailed(client=c))
+
+
+@dataclass(frozen=True)
+class LiveRunSnapshot:
+    """A run snapshot or an unchanged response, with the current ETag when supplied."""
+
+    run: LiveRunDetail | None
+    etag: str | None
+    not_modified: bool
+
+
+def get_live_run(session: AuthenticatedSession, run_id: str) -> LiveRunDetail | None:
+    """Read an owned run directly by ID, including completed runs."""
+    return get_live_run_snapshot(session, run_id).run
+
+
+def get_live_run_snapshot(
+    session: AuthenticatedSession, run_id: str, *, if_none_match: str | None = None
+) -> LiveRunSnapshot:
+    """Read a run and its ETag, or report that the cached snapshot is unchanged."""
+    from qtsurfer.api.client.api.live_execution import get_live_run as endpoint
+
+    response = session.call(
+        lambda c: endpoint.sync_detailed(
+            run_id, client=c, if_none_match=if_none_match if if_none_match is not None else UNSET
+        )
+    )
+    etag = response.headers.get("ETag")
+    if response.status_code == 304:
+        return LiveRunSnapshot(None, etag, not_modified=True)
+    parsed = _parsed_response(response)
+    return LiveRunSnapshot(
+        parsed if isinstance(parsed, LiveRunDetail) else None, etag, not_modified=False
+    )
+
+
+def get_live_run_deliveries(
+    session: AuthenticatedSession,
+    run_id: str,
+    *,
+    status: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> SignalDeliveryPage | None:
+    """Page through deliveries received by the run across all its subscriptions."""
+    from qtsurfer.api.client.api.live_execution import list_live_run_deliveries as endpoint
+
+    parsed = _parsed_call(
+        session,
+        lambda c: endpoint.sync_detailed(
+            run_id,
+            client=c,
+            status=status if status is not None else UNSET,
+            cursor=cursor if cursor is not None else UNSET,
+            limit=limit if limit is not None else UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, SignalDeliveryPage) else None
+
+
+def get_live_run_instruments(
+    session: AuthenticatedSession,
+    run_id: str,
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> LiveInstrumentPage | None:
+    """Page through current and past instruments, with current ones first."""
+    from qtsurfer.api.client.api.live_execution import list_live_run_instruments as endpoint
+
+    parsed = _parsed_call(
+        session,
+        lambda c: endpoint.sync_detailed(
+            run_id,
+            client=c,
+            cursor=cursor if cursor is not None else UNSET,
+            limit=limit if limit is not None else UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, LiveInstrumentPage) else None
+
+
+def get_live_run_trades(
+    session: AuthenticatedSession,
+    run_id: str,
+    *,
+    instrument: str | None = None,
+    instrument_id: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> LiveTradePage | None:
+    """Page through closed paper trades, newest first."""
+    from qtsurfer.api.client.api.live_execution import list_live_run_trades as endpoint
+
+    parsed = _parsed_call(
+        session,
+        lambda c: endpoint.sync_detailed(
+            run_id,
+            client=c,
+            instrument=instrument if instrument is not None else UNSET,
+            instrument_id=instrument_id if instrument_id is not None else UNSET,
+            cursor=cursor if cursor is not None else UNSET,
+            limit=limit if limit is not None else UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, LiveTradePage) else None
+
+
+def _live_page_query(
+    page: SignalDeliveryPage | LiveInstrumentPage | LiveTradePage | LiveSignalPage,
+) -> dict[str, str] | None:
+    next_link = getattr(page.field_links, "next_", None)
+    href = getattr(next_link, "href", None)
+    if not href:
+        return None
+    query = {name: values[0] for name, values in parse_qs(urlparse(href).query).items()}
+    if not query.get("cursor"):
+        raise ValueError("Live continuation link has no cursor")
+    return query
+
+
+def get_next_live_run_deliveries(
+    session: AuthenticatedSession, run_id: str, page: SignalDeliveryPage
+) -> SignalDeliveryPage | None:
+    """Follow a delivery page's next link with the same status filter."""
+    query = _live_page_query(page)
+    if query is None:
+        return None
+    return get_live_run_deliveries(
+        session,
+        run_id,
+        cursor=query["cursor"],
+        status=query.get("status"),
+        limit=int(query["limit"]) if "limit" in query else None,
+    )
+
+
+def get_next_live_run_instruments(
+    session: AuthenticatedSession, run_id: str, page: LiveInstrumentPage
+) -> LiveInstrumentPage | None:
+    """Follow an instrument page's next link."""
+    query = _live_page_query(page)
+    if query is None:
+        return None
+    return get_live_run_instruments(
+        session,
+        run_id,
+        cursor=query["cursor"],
+        limit=int(query["limit"]) if "limit" in query else None,
+    )
+
+
+def get_next_live_run_trades(
+    session: AuthenticatedSession, run_id: str, page: LiveTradePage
+) -> LiveTradePage | None:
+    """Follow a trade page's next link with the same instrument filter."""
+    query = _live_page_query(page)
+    if query is None:
+        return None
+    return get_live_run_trades(
+        session,
+        run_id,
+        cursor=query["cursor"],
+        instrument=query.get("instrument"),
+        instrument_id=query.get("instrumentId"),
+        limit=int(query["limit"]) if "limit" in query else None,
+    )
 
 
 def get_live_run_paper(session: AuthenticatedSession, run_id: str) -> LivePaper | None:
@@ -372,6 +548,9 @@ def get_live_signals(
     since_ms: int | None = None,
     instrument: str | None = None,
     signal_type: str | None = None,
+    instrument_id: str | None = None,
+    kind: str | None = None,
+    order: str | None = None,
     cursor: str | None = None,
     limit: int | None = None,
 ) -> LiveSignalPage | None:
@@ -384,6 +563,9 @@ def get_live_signals(
             since_ms=since_ms if since_ms is not None else UNSET,
             instrument=instrument if instrument is not None else UNSET,
             type_=signal_type if signal_type is not None else UNSET,
+            instrument_id=instrument_id if instrument_id is not None else UNSET,
+            kind=kind if kind is not None else UNSET,
+            order=GetLiveRunSignalsOrder(order) if order is not None else UNSET,
             cursor=cursor if cursor is not None else UNSET,
             limit=limit if limit is not None else UNSET,
         )
@@ -402,43 +584,27 @@ def get_live_signals(
             error_message or "Live signal cursor expired; restart without cursor.",
             available_since_ms=available_since_ms,
         )
-    if not 200 <= response.status_code < 300:
-        error = response.parsed
-        message = getattr(error, "message", None) or f"HTTP {response.status_code}"
-        required = getattr(error, "required", None)
-        retryable = getattr(error, "retryable", None)
-        if isinstance(required, str):
-            raise QTSInsufficientScopeError(message, required=required, status=response.status_code)
-        raise QTSError(
-            message,
-            status=response.status_code,
-            retryable=retryable if isinstance(retryable, bool) else None,
-        )
-    return cast(LiveSignalPage | None, response.parsed)
+    parsed = _parsed_response(response)
+    return parsed if isinstance(parsed, LiveSignalPage) else None
 
 
 def get_next_live_signals(
     session: AuthenticatedSession, run_id: str, page: LiveSignalPage
 ) -> LiveSignalPage | None:
-    links = page.field_links
-    next_link = getattr(links, "next_", None)
-    href = getattr(next_link, "href", None)
-    if not href:
+    query = _live_page_query(page)
+    if query is None:
         return None
-    query = parse_qs(urlparse(href).query)
-    cursor = query.get("cursor", [None])[0]
-    if not cursor:
-        raise ValueError("Live signal continuation link has no cursor")
-    limit_value = query.get("limit", [None])[0]
-    since_ms = query.get("sinceMs", [None])[0]
     return get_live_signals(
         session,
         run_id,
-        since_ms=int(since_ms) if since_ms else None,
-        instrument=query.get("instrument", [None])[0],
-        signal_type=query.get("type", [None])[0],
-        cursor=cursor,
-        limit=int(limit_value) if limit_value else None,
+        since_ms=int(query["sinceMs"]) if "sinceMs" in query else None,
+        instrument=query.get("instrument"),
+        signal_type=query.get("type"),
+        instrument_id=query.get("instrumentId"),
+        kind=query.get("kind"),
+        order=query.get("order"),
+        cursor=query["cursor"],
+        limit=int(query["limit"]) if "limit" in query else None,
     )
 
 

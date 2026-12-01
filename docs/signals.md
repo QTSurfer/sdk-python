@@ -19,7 +19,17 @@ for subscription in response.parsed.subscriptions:
 
 Public channel discovery and the secret-path webhook use the API client's unauthenticated
 `Client`. Keep webhook paths and unredeemed codes private. Delivery records omit the source
-and notice data until their scheduled time.
+and notice data until their scheduled time. Once due, a delivered notice may pass its `data`
+(up to 32 entries) to the strategy through the attachment. Use `session.get_live_run_deliveries`
+to see deliveries across subscriptions for a specific run.
+
+A notice's `ref` deduplicates sends until the existing notice expires. A retry before expiry can
+reuse the same `ref`. The same value after expiry creates a new notice. A run uses the data of
+the original attachment if another notice targets an instrument it already reads.
+
+An existing active or expired subscription to a channel can produce `409 ALREADY_SUBSCRIBED`
+on redeem without consuming the code. Renew an expired subscription with a code for its offer.
+To switch offers, cancel the current subscription and redeem the new code.
 
 Read the [API guide](https://www.qtsurfer.com/docs/developers/api/signals) for the full
 publisher and subscriber workflows, scopes and errors.

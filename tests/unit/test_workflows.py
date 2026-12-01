@@ -379,8 +379,12 @@ def test_live_paper_equity_command_and_deleted_catalogues(token, httpx_mock):
 
 def test_live_signal_continuation_preserves_filters(token, httpx_mock):
     signals_url = f"{BASE}/live/run-1/signals"
-    initial_query = "sinceMs=123&instrument=ETH%2FUSDT&type=paper&limit=4"
-    next_query = "sinceMs=123&instrument=ETH%2FUSDT&type=paper&cursor=next&limit=4"
+    filters = (
+        "sinceMs=123&instrument=ETH%2FUSDT&type=paper"
+        "&instrumentId=pool-a%2Cpool-b&kind=fill%2Ctrade&order=desc"
+    )
+    initial_query = f"{filters}&limit=4"
+    next_query = f"{filters}&cursor=next&limit=4"
     httpx_mock.add_response(
         url=f"{signals_url}?{initial_query}",
         json={"signals": [], "_links": {"next": {"href": f"{signals_url}?{next_query}"}}},
@@ -388,9 +392,69 @@ def test_live_signal_continuation_preserves_filters(token, httpx_mock):
     httpx_mock.add_response(url=f"{signals_url}?{next_query}", json={"signals": []})
 
     page = token.get_live_signals(
-        "run-1", since_ms=123, instrument="ETH/USDT", signal_type="paper", limit=4
+        "run-1",
+        since_ms=123,
+        instrument="ETH/USDT",
+        signal_type="paper",
+        instrument_id="pool-a,pool-b",
+        kind="fill,trade",
+        order="desc",
+        limit=4,
     )
     assert token.get_next_live_signals("run-1", page).signals == []
+
+
+def test_live_run_snapshot_keeps_etag_and_accepts_empty_304(token, httpx_mock):
+    url = f"{BASE}/live/run-1"
+    snapshot = {
+        "strategyId": "strategy-1",
+        "runId": "run-1",
+        "visibility": "private",
+        "stage": "LIVE",
+        "state": "WAITING",
+        "desired": "RUNNING",
+        "sources": [],
+        "params": {},
+        "paramsVersion": 1,
+        "relay": False,
+        "startedAtMs": 1,
+        "updatedAtMs": 2,
+    }
+    httpx_mock.add_response(url=url, headers={"ETag": '"2"'}, json=snapshot)
+    httpx_mock.add_response(url=url, status_code=304, headers={"ETag": '"2"'})
+
+    first = token.get_live_run_snapshot("run-1")
+    assert first.run.run_id == "run-1"
+    assert first.etag == '"2"'
+    assert not first.not_modified
+
+    unchanged = token.get_live_run_snapshot("run-1", if_none_match=first.etag)
+    assert unchanged.run is None
+    assert unchanged.etag == '"2"'
+    assert unchanged.not_modified
+    assert httpx_mock.get_requests()[-1].headers["If-None-Match"] == '"2"'
+
+
+@pytest.mark.parametrize(
+    ("route", "query", "extra"),
+    [
+        ("deliveries", "status=ATTACHED", {"status": "ATTACHED"}),
+        ("instruments", "", {}),
+        ("trades", "instrumentId=pool-a", {"instrument_id": "pool-a"}),
+    ],
+)
+def test_live_run_pages_keep_their_filter_on_continuation(token, httpx_mock, route, query, extra):
+    url = f"{BASE}/live/run-1/{route}"
+    prefix = f"{query}&" if query else ""
+    first = f"{url}?{prefix}limit=2"
+    next_ = f"{url}?{prefix}cursor=next&limit=2"
+    httpx_mock.add_response(url=first, json={route: [], "_links": {"next": {"href": next_}}})
+    httpx_mock.add_response(url=next_, json={route: []})
+
+    page = getattr(token, f"get_live_run_{route}")("run-1", limit=2, **extra)
+    next_page = getattr(token, f"get_next_live_run_{route}")("run-1", page)
+    assert getattr(next_page, route) == []
+    assert getattr(token, f"get_next_live_run_{route}")("run-1", next_page) is None
 
 
 def test_list_exchanges_refreshes_and_retries_401(token, httpx_mock: HTTPXMock):

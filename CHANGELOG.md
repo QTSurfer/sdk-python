@@ -2,6 +2,23 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.13.0] — 2026-12-01
+
+### Added
+
+- Read a run directly with `get_live_run`, or avoid fetching an unchanged representation with
+  `get_live_run_snapshot(if_none_match=...)`.
+- Read run deliveries, instrument history, and closed paper trades with
+  `get_live_run_deliveries`, `get_live_run_instruments`, and `get_live_run_trades`. Each returns a
+  typed page and has a continuation helper.
+- Read strategy parameter metadata, attachment data and transitions, and account collection limits
+  through their typed responses.
+
+### Changed
+
+- Adopt OpenAPI `0.128.81`. Recorded signals can be read newest first and filtered by instrument ID
+  and kind. Following a next link preserves its filters even when the current page is short.
+
 ## [0.12.0] — 2026-11-25
 
 ### Added ✨

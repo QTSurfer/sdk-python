@@ -82,7 +82,7 @@ sid = comp.strategy_id
 print(comp.requires)  # e.g. [CompileStrategyResponse200RequiresItem.INDICATORS_PRO]
 
 session.validate_strategy(sid)  # 202/pending or already-recorded verdict
-state = session.get_strategy(sid)  # validation, notices, requiredSources
+state = session.get_strategy(sid)  # validation, notices, required sources and declared properties
 session.list_strategies()  # your registered strategies
 code = session.get_strategy_code(sid)  # read back the exact source
 session.delete_strategy(sid)  # release it
