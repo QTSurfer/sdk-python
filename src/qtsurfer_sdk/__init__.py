@@ -20,15 +20,21 @@ from qtsurfer.api.client.models import (
     DatasetWithLinks,
     EquityCurveOutMode,
     ErrorNextCall,
+    ExchangeListingEvent,
+    ExchangeListingPage,
+    ExecutionEmulator,
     GetLiveRunPaperEquityMeasure,
     InstrumentCatalogueResponse,
     InstrumentListResponse,
     InsufficientScopeErrorCode,
     KeyScopes,
     ListDatasetsResponse200,
+    ListExchangeListingsSegment,
     LiveInstrumentPage,
     LivePaperConfigAccounts,
     LivePaperEquityCurve,
+    LivePaperEquityCurves,
+    LivePaperSummary,
     LiveParamsUpdateResult,
     LiveRunDetail,
     LiveSignalPage,
@@ -36,6 +42,7 @@ from qtsurfer.api.client.models import (
     PoolDetail,
     PoolListResponse,
     SignalDeliveryPage,
+    SweepBaseConfig,
 )
 
 from qtsurfer_sdk._errors import (
@@ -53,7 +60,7 @@ from qtsurfer_sdk._errors import (
 )
 from qtsurfer_sdk._session import APIKEY_ENV_VAR, AuthenticatedSession, auth
 from qtsurfer_sdk._tokens import InMemoryTokenStore, TokenStore
-from qtsurfer_sdk._workflows import LiveRunSnapshot
+from qtsurfer_sdk._workflows import LivePaperSummarySnapshot, LiveRunSnapshot
 
 __all__ = [
     "APIKEY_ENV_VAR",
@@ -67,6 +74,9 @@ __all__ = [
     "DatasetWithLinks",
     "EquityCurveOutMode",
     "ErrorNextCall",
+    "ExchangeListingEvent",
+    "ExchangeListingPage",
+    "ExecutionEmulator",
     "GetLiveRunPaperEquityMeasure",
     "InstrumentCatalogueResponse",
     "InstrumentListResponse",
@@ -74,10 +84,14 @@ __all__ = [
     "InMemoryTokenStore",
     "KeyScopes",
     "ListDatasetsResponse200",
+    "ListExchangeListingsSegment",
     "LiveInstrumentPage",
     "LivePaperConfigAccounts",
     "LiveParamsUpdateResult",
     "LivePaperEquityCurve",
+    "LivePaperEquityCurves",
+    "LivePaperSummary",
+    "LivePaperSummarySnapshot",
     "LiveRunDetail",
     "LiveRunSnapshot",
     "LiveSignalPage",
@@ -96,6 +110,7 @@ __all__ = [
     "QTSTimeoutError",
     "QTSUploadError",
     "SignalDeliveryPage",
+    "SweepBaseConfig",
     "TokenStore",
     "auth",
 ]

@@ -27,6 +27,11 @@ A notice's `ref` deduplicates sends until the existing notice expires. A retry b
 reuse the same `ref`. The same value after expiry creates a new notice. A run uses the data of
 the original attachment if another notice targets an instrument it already reads.
 
+Set `dedupe_minutes` on the generated `SignalSubscriptionRunRequest` to skip repeats
+for the same source on that subscription's run. A skipped delivery reports `DUPLICATE` and
+leaves the existing attachment in place. Omit the field for a new feed without a window or
+when leaving an existing setting alone. Pass `0` to turn it off.
+
 An existing active or expired subscription to a channel can produce `409 ALREADY_SUBSCRIBED`
 on redeem without consuming the code. Renew an expired subscription with a code for its offer.
 To switch offers, cancel the current subscription and redeem the new code.

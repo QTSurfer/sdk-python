@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, TypeVar, cast
@@ -41,6 +41,7 @@ from qtsurfer.api.client._generated.models import (
     DataSourceType,
     EquityCurveOutMode,
     ErrorNextCall,
+    ExchangeListingPage,
     ExecuteBacktestBody,
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
@@ -48,12 +49,15 @@ from qtsurfer.api.client._generated.models import (
     InstrumentListResponse,
     InsufficientScopeError,
     ListDatasetsResponse200,
+    ListExchangeListingsSegment,
     LiveAttachmentAccepted,
     LiveCommandResult,
     LiveInstrumentPage,
     LiveListResponse,
     LivePaper,
     LivePaperEquityCurve,
+    LivePaperEquityCurves,
+    LivePaperSummary,
     LiveParamsUpdateResult,
     LiveRun,
     LiveRunDetail,
@@ -67,6 +71,7 @@ from qtsurfer.api.client._generated.models import (
     SendLiveCommandRequestProperties,
     SignalDeliveryPage,
     StartLiveRequest,
+    SweepBaseConfig,
     SweepSpecRequest,
     SweepSpecRequestObjective,
     SweepSpecRequestParams,
@@ -144,11 +149,69 @@ def get_account_usage(session: AuthenticatedSession) -> AccountUsage | None:
     return _parsed_call(session, lambda c: get_account_usage.sync_detailed(client=c))
 
 
+def get_exchange_listings(
+    session: AuthenticatedSession,
+    exchange_id: str,
+    *,
+    segment: ListExchangeListingsSegment | None = None,
+    kind: str | None = None,
+    symbol: str | None = None,
+    since_ms: int | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+) -> ExchangeListingPage | None:
+    """Read listing events newest first, subject to the delay of the session's plan."""
+    from qtsurfer.api.client.api.exchange import list_exchange_listings
+
+    parsed = _parsed_call(
+        session,
+        lambda c: list_exchange_listings.sync_detailed(
+            exchange_id,
+            client=c,
+            segment=segment if segment is not None else UNSET,
+            kind=kind if kind is not None else UNSET,
+            symbol=symbol if symbol is not None else UNSET,
+            since_ms=since_ms if since_ms is not None else UNSET,
+            cursor=cursor if cursor is not None else UNSET,
+            limit=limit if limit is not None else UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, ExchangeListingPage) else None
+
+
+def get_next_exchange_listings(
+    session: AuthenticatedSession, exchange_id: str, page: ExchangeListingPage
+) -> ExchangeListingPage | None:
+    """Read the next page from the same exchange, preserving its original filters."""
+    query = _continuation_query(page)
+    if query is None:
+        return None
+    return get_exchange_listings(
+        session,
+        exchange_id,
+        segment=ListExchangeListingsSegment(query["segment"]) if "segment" in query else None,
+        kind=query.get("kind"),
+        symbol=query.get("symbol"),
+        since_ms=int(query["sinceMs"]) if "sinceMs" in query else None,
+        cursor=query["cursor"],
+        limit=int(query["limit"]) if "limit" in query else None,
+    )
+
+
 @dataclass(frozen=True)
 class LiveRunSnapshot:
     """A run snapshot or an unchanged response, with the current ETag when supplied."""
 
     run: LiveRunDetail | None
+    etag: str | None
+    not_modified: bool
+
+
+@dataclass(frozen=True)
+class LivePaperSummarySnapshot:
+    """A paper summary or an unchanged response, with the current ETag when supplied."""
+
+    summary: LivePaperSummary | None
     etag: str | None
     not_modified: bool
 
@@ -250,8 +313,14 @@ def get_live_run_trades(
     return parsed if isinstance(parsed, LiveTradePage) else None
 
 
-def _live_page_query(
-    page: SignalDeliveryPage | LiveInstrumentPage | LiveTradePage | LiveSignalPage,
+def _continuation_query(
+    page: (
+        ExchangeListingPage
+        | SignalDeliveryPage
+        | LiveInstrumentPage
+        | LiveTradePage
+        | LiveSignalPage
+    ),
 ) -> dict[str, str] | None:
     next_link = getattr(page.field_links, "next_", None)
     href = getattr(next_link, "href", None)
@@ -259,7 +328,7 @@ def _live_page_query(
         return None
     query = {name: values[0] for name, values in parse_qs(urlparse(href).query).items()}
     if not query.get("cursor"):
-        raise ValueError("Live continuation link has no cursor")
+        raise ValueError("Continuation link has no cursor")
     return query
 
 
@@ -267,7 +336,7 @@ def get_next_live_run_deliveries(
     session: AuthenticatedSession, run_id: str, page: SignalDeliveryPage
 ) -> SignalDeliveryPage | None:
     """Follow a delivery page's next link with the same status filter."""
-    query = _live_page_query(page)
+    query = _continuation_query(page)
     if query is None:
         return None
     return get_live_run_deliveries(
@@ -283,7 +352,7 @@ def get_next_live_run_instruments(
     session: AuthenticatedSession, run_id: str, page: LiveInstrumentPage
 ) -> LiveInstrumentPage | None:
     """Follow an instrument page's next link."""
-    query = _live_page_query(page)
+    query = _continuation_query(page)
     if query is None:
         return None
     return get_live_run_instruments(
@@ -298,7 +367,7 @@ def get_next_live_run_trades(
     session: AuthenticatedSession, run_id: str, page: LiveTradePage
 ) -> LiveTradePage | None:
     """Follow a trade page's next link with the same instrument filter."""
-    query = _live_page_query(page)
+    query = _continuation_query(page)
     if query is None:
         return None
     return get_live_run_trades(
@@ -318,6 +387,33 @@ def get_live_run_paper(session: AuthenticatedSession, run_id: str) -> LivePaper 
     return cast(
         LivePaper | None,
         _parsed_call(session, lambda c: get_live_run_paper.sync_detailed(run_id, client=c)),
+    )
+
+
+def get_live_run_paper_summary(
+    session: AuthenticatedSession,
+    run_id: str,
+    *,
+    windows: Sequence[str] | None = None,
+    if_none_match: str | None = None,
+) -> LivePaperSummarySnapshot:
+    """Read per-currency totals and optional rolling windows ending at the run's as-of time."""
+    from qtsurfer.api.client.api.live_execution import get_live_run_paper_summary as endpoint
+
+    response = session.call(
+        lambda c: endpoint.sync_detailed(
+            run_id,
+            client=c,
+            windows=",".join(windows) if windows is not None else UNSET,
+            if_none_match=if_none_match if if_none_match is not None else UNSET,
+        )
+    )
+    etag = response.headers.get("ETag")
+    if response.status_code == 304:
+        return LivePaperSummarySnapshot(None, etag, not_modified=True)
+    parsed = _parsed_response(response)
+    return LivePaperSummarySnapshot(
+        parsed if isinstance(parsed, LivePaperSummary) else None, etag, not_modified=False
     )
 
 
@@ -357,6 +453,37 @@ def get_live_run_paper_equity(
             ),
         ),
     )
+
+
+def get_live_run_paper_equity_curves(
+    session: AuthenticatedSession,
+    run_id: str,
+    instruments: Sequence[str],
+    *,
+    measure: GetLiveRunPaperEquityMeasure | None = None,
+    since_ms: int | None = None,
+    out_mode: EquityCurveOutMode | None = None,
+    resample: int | None = None,
+    differential: bool | None = None,
+) -> LivePaperEquityCurves | None:
+    """Read an unpaged batch of curves, in instrument order and with shared shape options."""
+    from qtsurfer.api.client.api.live_execution import get_live_run_paper_equity as endpoint
+
+    parsed = _parsed_call(
+        session,
+        lambda c: endpoint.sync_detailed(
+            run_id,
+            client=c,
+            instruments=",".join(instruments),
+            measure=measure if measure is not None else UNSET,
+            since_ms=since_ms if since_ms is not None else UNSET,
+            out_mode=out_mode if out_mode is not None else UNSET,
+            resample=resample if resample is not None else UNSET,
+            differential=differential if differential is not None else UNSET,
+            limit=UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, LivePaperEquityCurves) else None
 
 
 def get_next_live_run_paper_equity(
@@ -591,7 +718,7 @@ def get_live_signals(
 def get_next_live_signals(
     session: AuthenticatedSession, run_id: str, page: LiveSignalPage
 ) -> LiveSignalPage | None:
-    query = _live_page_query(page)
+    query = _continuation_query(page)
     if query is None:
         return None
     return get_live_signals(
@@ -767,14 +894,20 @@ def execute(
     prepare_job_id: str,
     strategy_id: str,
     store_signals: bool = False,
+    base_config: SweepBaseConfig | None = None,
+    offset: str | None = None,
+    attach_delay: str | None = None,
 ):
-    """Run a compiled strategy over a prepared dataset; returns ``AcceptedJob``."""
+    """Run a compiled strategy, optionally attaching it late or selecting an execution emulator."""
     from qtsurfer.api.client._generated.api.backtesting import execute_backtest
 
     body = ExecuteBacktestBody(
         prepare_job_id=prepare_job_id,
         strategy_id=strategy_id,
         store_signals=store_signals,
+        base_config=base_config if base_config is not None else UNSET,
+        offset=offset if offset is not None else UNSET,
+        attach_delay=attach_delay if attach_delay is not None else UNSET,
     )
     ds = DataSourceType(type_)
     return _parsed_call(
@@ -833,8 +966,12 @@ def sweep(
     seed: int | None = None,
     walk_forward: dict[str, Any] | None = None,
     store_signals: bool = False,
+    base_config: SweepBaseConfig | None = None,
+    offset: str | None = None,
+    offsets: Sequence[str] | None = None,
+    attach_delay: str | None = None,
 ):
-    """Submit a parameter sweep; returns ``ExecuteSweepAccepted``."""
+    """Submit a parameter sweep, optionally ranking vectors by their worst attach offset."""
     from qtsurfer.api.client._generated.api.backtesting import execute_sweep
 
     spec_kwargs: dict[str, Any] = {}
@@ -855,6 +992,10 @@ def sweep(
         strategy_id=strategy_id,
         sweep=spec,
         store_signals=store_signals,
+        base_config=base_config if base_config is not None else UNSET,
+        offset=offset if offset is not None else UNSET,
+        offsets=list(offsets) if offsets is not None else UNSET,
+        attach_delay=attach_delay if attach_delay is not None else UNSET,
         **body_kwargs,
     )
     ds = DataSourceType(type_)
@@ -871,16 +1012,23 @@ def get_sweep_result(
     type_: str,
     request_id: str,
     sweep_id: str,
+    offset: str | None = None,
     **params: Any,
 ):
-    """Read a sweep's leaderboard / progress; returns ``ExecuteSweepResult``."""
+    """Read sweep progress and rankings, or the leaderboard at a single simulated offset."""
     from qtsurfer.api.client._generated.api.backtesting import get_sweep_result
 
     ds = DataSourceType(type_)
     return _parsed_call(
         session,
         lambda c: get_sweep_result.sync_detailed(
-            exchange_id, ds, request_id, sweep_id, client=c, **params
+            exchange_id,
+            ds,
+            request_id,
+            sweep_id,
+            client=c,
+            offset=offset if offset is not None else UNSET,
+            **params,
         ),
     )
 
@@ -892,15 +1040,21 @@ def get_sweep_sensitivity(
     type_: str,
     request_id: str,
     sweep_id: str,
+    offset: str | None = None,
 ):
-    """Aggregate a sweep's rows into per-parameter marginals and heatmaps."""
+    """Aggregate parameter sensitivity across each vector's worst offset, or at one offset."""
     from qtsurfer.api.client._generated.api.backtesting import get_sweep_sensitivity
 
     ds = DataSourceType(type_)
     return _parsed_call(
         session,
         lambda c: get_sweep_sensitivity.sync_detailed(
-            exchange_id, ds, request_id, sweep_id, client=c
+            exchange_id,
+            ds,
+            request_id,
+            sweep_id,
+            client=c,
+            offset=offset if offset is not None else UNSET,
         ),
     )
 

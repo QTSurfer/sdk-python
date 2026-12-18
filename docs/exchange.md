@@ -87,3 +87,26 @@ like an absent reason, using status and message.
 Discover Solana pool catalogues by segment with `list_instruments("solana", segment=...)`.
 Use the case-sensitive base58 pool id as listed. A pool may omit `fee_percent`; see
 `live_segments` for the sources you can run live.
+
+## Listings and delisting events
+
+Use `get_exchange_listings` to read an exchange's listings, openings, pauses, resumptions, and
+removals newest first. Narrow the feed with `segment`, `kind`, `symbol`, or `since_ms`. The
+response reports the plan's delay in `delay_seconds` and its cutoff in `visible_until_ms`.
+
+```python
+from qtsurfer_sdk import ListExchangeListingsSegment
+
+page = session.get_exchange_listings(
+    "binance", segment=ListExchangeListingsSegment.SPOT, limit=25
+)
+while page is not None:
+    for event in page.events:
+        print(event.symbol, event.kind, event.at_ms)
+    page = session.get_next_exchange_listings("binance", page)
+```
+
+An event can arrive with an earlier timestamp than one already seen. When polling, use an
+overlapping time window and deduplicate by exchange, segment, symbol, kind and timestamp. For detected events, `precision_ms` is how
+much earlier the change may have happened. For historical openings it measures how much later the
+open may have occurred than the first candle's timestamp.

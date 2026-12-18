@@ -1,6 +1,6 @@
 # API coverage
 
-This update targets API spec **0.128.81** through `qtsurfer-api-client==0.128.81`.
+This SDK targets OpenAPI **0.128.99** through `qtsurfer-api-client==0.128.99`.
 Every OpenAPI operation is accounted for below. Endpoint-only entries
 are deliberate choices, called with `session.call(...)`.
 
@@ -25,6 +25,7 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `getAccount` | `get_account` | [Account](account.md) |
 | `getAccountUsage` | `get_account_usage` | [Account](account.md) |
 | `listExchanges` | `list_exchanges` | [Exchange](exchange.md) |
+| `listExchangeListings` | `get_exchange_listings`, `get_next_exchange_listings` | [Exchange](exchange.md#listings-and-delisting-events) |
 | `listInstruments` | `list_instruments(exchange_id)` | [Exchange](exchange.md) |
 | `listSegmentInstruments` | `list_instruments(exchange_id, segment)` | [Exchange](exchange.md) |
 | `downloadTickers` | Endpoint-only public binary adapter `api.exchange.download_tickers`; application owns files/retries | [Exchange](exchange.md) |
@@ -76,7 +77,15 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `listLiveRunInstruments` | `get_live_run_instruments`, `get_next_live_run_instruments` | [Live](live.md#deliveries-instruments-and-closed-trades) |
 | `listLiveRunTrades` | `get_live_run_trades`, `get_next_live_run_trades` | [Live](live.md#deliveries-instruments-and-closed-trades) |
 | `getLiveRunPaper` | `get_live_run_paper` | [Live](live.md) |
-| `getLiveRunPaperEquity` | `get_live_run_paper_equity`, `get_next_live_run_paper_equity` | [Live](live.md) |
+| `getLiveRunPaperEquity` | `get_live_run_paper_equity`, `get_next_live_run_paper_equity`, `get_live_run_paper_equity_curves` | [Live](live.md) |
+| `getLiveRunPaperSummary` | `get_live_run_paper_summary`, with ETag and rolling windows | [Live](live.md) |
+| `getLiveRunPaperInstruments` | Endpoint-only `api.live_execution.get_live_run_paper_instruments` | [Live](live.md#additional-paper-reads) |
+| `getLiveRunPaperPnl` | Endpoint-only `api.live_execution.get_live_run_paper_pnl` | [Live](live.md#additional-paper-reads) |
+| `getLivePaperRunsSummary` | Endpoint-only `api.live_execution.get_live_paper_runs_summary` | [Live](live.md#additional-paper-reads) |
+| `getLivePaperAccounts` | Endpoint-only `api.live_execution.get_live_paper_accounts` | [Live](live.md#additional-paper-reads) |
+| `getLivePaperCurvesAcrossRuns` | Endpoint-only `api.live_execution.get_live_paper_curves_across_runs` | [Live](live.md#additional-paper-reads) |
+| `getLiveAttachmentSignals` | Endpoint-only `api.live_execution.get_live_attachment_signals` | [Live](live.md#recorded-attachment-signals) |
+| `deleteLiveAttachmentSignals` | Endpoint-only `api.live_execution.delete_live_attachment_signals` | [Live](live.md#recorded-attachment-signals) |
 | `rotateLiveStream` | Endpoint-only `api.live_execution.rotate_live_stream`; SDK has no managed connection | [Live](live.md#run-ids-and-stream-urls) |
 | `revokeLiveStream` | Endpoint-only `api.live_execution.revoke_live_stream`; SDK has no managed connection | [Live](live.md#run-ids-and-stream-urls) |
 | `mintLiveConnectionToken` | Endpoint-only `api.live_execution.mint_live_connection_token`; SDK has no managed connection | [Live](live.md#run-ids-and-stream-urls) |
@@ -105,3 +114,9 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 
 AsyncAPI 0.4.0 `history` is also not part of the generated REST client. The SDK does not manage a
 WebSocket connection, so callers that need it must use a compatible WebSocket/Centrifugo client.
+
+## WebSocket coverage
+
+AsyncAPI **0.5.0** adds the owner-only `run:<runId>` invalidation channel. Use the generated token
+endpoint with an external WebSocket client. The SDK provides the [REST reads for initial state,
+reconnection, and each change notice](live.md#recover-after-a-websocket-reconnect).

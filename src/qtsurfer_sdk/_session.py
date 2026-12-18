@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, TypeVar
 
 from qtsurfer.api.client import AuthenticatedClient as _GenAuthClient
@@ -32,11 +32,14 @@ from qtsurfer.api.client.models import (
     DatasetCreated,
     DatasetWithLinks,
     EquityCurveOutMode,
+    ExchangeListingPage,
     GetLiveRunPaperEquityMeasure,
     InstrumentCatalogueResponse,
     ListDatasetsResponse200,
+    ListExchangeListingsSegment,
     LiveInstrumentPage,
     LivePaperEquityCurve,
+    LivePaperEquityCurves,
     LiveParamsUpdateResult,
     LiveRunDetail,
     LiveSignalPage,
@@ -48,7 +51,7 @@ from qtsurfer_sdk._errors import QTSAuthError
 from qtsurfer_sdk._tokens import InMemoryTokenStore, TokenStore
 
 if TYPE_CHECKING:
-    from qtsurfer_sdk._workflows import LiveRunSnapshot
+    from qtsurfer_sdk._workflows import LivePaperSummarySnapshot, LiveRunSnapshot
 
 APIKEY_ENV_VAR = "QTSURFER_APIKEY"
 DEFAULT_BASE_URL = "https://api.qtsurfer.net/v1"
@@ -339,6 +342,20 @@ class AuthenticatedSession:
 
         return wf.get_live_run_paper(self, run_id)
 
+    def get_live_run_paper_summary(
+        self,
+        run_id: str,
+        *,
+        windows: Sequence[str] | None = None,
+        if_none_match: str | None = None,
+    ) -> LivePaperSummarySnapshot:
+        """Read paper totals per quote currency, optionally reusing a cached snapshot by ETag."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_live_run_paper_summary(
+            self, run_id, windows=windows, if_none_match=if_none_match
+        )
+
     def get_live_run_paper_equity(
         self,
         run_id: str,
@@ -375,6 +392,31 @@ class AuthenticatedSession:
         from qtsurfer_sdk import _workflows as wf
 
         return wf.get_next_live_run_paper_equity(self, run_id, page)
+
+    def get_live_run_paper_equity_curves(
+        self,
+        run_id: str,
+        instruments: Sequence[str],
+        *,
+        measure: GetLiveRunPaperEquityMeasure | None = None,
+        since_ms: int | None = None,
+        out_mode: EquityCurveOutMode | None = None,
+        resample: int | None = None,
+        differential: bool | None = None,
+    ) -> LivePaperEquityCurves | None:
+        """Read several instruments' unpaged equity curves at once, in requested order."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_live_run_paper_equity_curves(
+            self,
+            run_id,
+            instruments,
+            measure=measure,
+            since_ms=since_ms,
+            out_mode=out_mode,
+            resample=resample,
+            differential=differential,
+        )
 
     def send_live_command(
         self, run_id: str, command: str, *, properties: dict[str, object] | None = None
@@ -441,6 +483,39 @@ class AuthenticatedSession:
         from qtsurfer_sdk import _workflows as wf
 
         return wf.list_instruments(self, exchange_id, segment)
+
+    def get_exchange_listings(
+        self,
+        exchange_id: str,
+        *,
+        segment: ListExchangeListingsSegment | None = None,
+        kind: str | None = None,
+        symbol: str | None = None,
+        since_ms: int | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> ExchangeListingPage | None:
+        """Read listing events newest first, subject to your plan's delay."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_exchange_listings(
+            self,
+            exchange_id,
+            segment=segment,
+            kind=kind,
+            symbol=symbol,
+            since_ms=since_ms,
+            cursor=cursor,
+            limit=limit,
+        )
+
+    def get_next_exchange_listings(
+        self, exchange_id: str, page: ExchangeListingPage
+    ) -> ExchangeListingPage | None:
+        """Read a listing page's continuation without rebuilding its filters."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_next_exchange_listings(self, exchange_id, page)
 
     def compile_strategy(self, source: str):
         """Compile and register a Java strategy."""

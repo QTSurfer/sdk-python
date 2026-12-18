@@ -19,6 +19,7 @@ from pytest_httpx import HTTPXMock
 from qtsurfer_sdk import (
     EquityCurveOutMode,
     GetLiveRunPaperEquityMeasure,
+    ListExchangeListingsSegment,
     QTSError,
     QTSInsufficientScopeError,
     QTSUploadError,
@@ -125,6 +126,7 @@ def test_start_live_passes_sandbox_override_and_duration(token, httpx_mock):
         "sources": [],
         "sandbox": True,
         "sandboxMinutes": 60,
+        "storeSignals": False,
         "relay": False,
         "stream": False,
         "visibility": "private",
@@ -579,6 +581,7 @@ def test_sweep_serializes_plain_python_arguments(token, httpx_mock: HTTPXMock):
             "sweepId": "sweep-1",
             "requestId": "prepare-1",
             "totalRuns": 2,
+            "gridSize": 2,
             "shards": 1,
             "seed": 42,
             "queued": True,
@@ -781,3 +784,87 @@ def test_move_dataset_to_root_sends_explicit_null(token, httpx_mock):
 
     assert error.value.status == 404
     assert json.loads(httpx_mock.get_requests()[-1].read()) == {"collectionId": None}
+
+
+def test_exchange_listing_continuation_preserves_url_encoded_filters(token, httpx_mock):
+    path = f"{BASE}/listings/binance"
+    filters = "segment=spot&kind=trading&symbol=BTCUSDT&sinceMs=100&limit=5"
+    page = {"events": [], "delaySeconds": 60, "visibleUntilMs": 1000}
+    httpx_mock.add_response(
+        url=f"{path}?{filters}",
+        json={**page, "_links": {"next": {"href": f"/v1/listings/binance?{filters}&cursor=abc"}}},
+    )
+    httpx_mock.add_response(url=f"{path}?{filters}&cursor=abc", json=page)
+
+    first = token.get_exchange_listings(
+        "binance",
+        segment=ListExchangeListingsSegment.SPOT,
+        kind="trading",
+        symbol="BTCUSDT",
+        since_ms=100,
+        limit=5,
+    )
+    assert first.delay_seconds == 60
+    next_page = token.get_next_exchange_listings("binance", first)
+    assert next_page.events == []
+    assert token.get_next_exchange_listings("binance", next_page) is None
+
+
+def test_paper_summary_handles_etag_and_multi_equity_omits_default_limit(token, httpx_mock):
+    summary_url = f"{BASE}/live/run-1/paper/summary?windows=1h%2C24h"
+    httpx_mock.add_response(
+        url=summary_url,
+        json={"runId": "run-1", "stage": "LIVE", "accountMode": "instrument", "totals": []},
+        headers={"ETag": '"paper-1"'},
+    )
+    httpx_mock.add_response(
+        url=summary_url, match_headers={"If-None-Match": '"paper-1"'}, status_code=304
+    )
+    httpx_mock.add_response(
+        url=f"{BASE}/live/run-1/paper/equity?instruments=ETH%2FUSDT%2CBTC%2FUSDT",
+        json={"curves": []},
+    )
+
+    first = token.get_live_run_paper_summary("run-1", windows=["1h", "24h"])
+    assert first.summary.totals == []
+    assert first.etag == '"paper-1"'
+    assert not first.not_modified
+    cached = token.get_live_run_paper_summary(
+        "run-1", windows=["1h", "24h"], if_none_match=first.etag
+    )
+    assert cached.not_modified and cached.summary is None
+    assert token.get_live_run_paper_equity_curves("run-1", ["ETH/USDT", "BTC/USDT"]).curves == []
+
+
+def test_sweep_sends_late_attach_options_and_decodes_grid_size(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/ticker/executeSweep/prepare-1"
+    httpx_mock.add_response(
+        url=url,
+        method="POST",
+        status_code=202,
+        json={
+            "sweepId": "sweep-1",
+            "requestId": "prepare-1",
+            "totalRuns": 4,
+            "gridSize": 2,
+            "shards": 1,
+            "seed": 42,
+            "queued": True,
+            "offsets": ["1m", "2m"],
+        },
+    )
+    accepted = token.sweep(
+        exchange_id="binance",
+        type_="ticker",
+        request_id="prepare-1",
+        strategy_id="strategy-1",
+        params={"cycle.seconds": {"values": [10, 20]}},
+        offsets=["2m", "1m"],
+        attach_delay="5s",
+    )
+    assert accepted.grid_size == 2 and accepted.total_runs == 4
+    request = httpx_mock.get_request(url=url, method="POST")
+    body = json.loads(request.read())
+    assert body["offsets"] == ["2m", "1m"]
+    assert body["attachDelay"] == "5s"
+    assert "offset" not in body

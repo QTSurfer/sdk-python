@@ -97,6 +97,9 @@ session.list_instruments("binance", segment="spot")  # a specific segment
 session.list_instruments("robinhood", segment="uniswap-v3")  # typed DEX pool envelope
 ```
 
+Read listing or delisting activity with `get_exchange_listings` and follow each page with
+`get_next_exchange_listings`. Results respect your plan's listing delay.
+
 Catalogue responses retain `data`, `meta`, and links; read `catalogue.data` for entries.
 Discovery reports `venue_type`, `segments` and `live_segments`; see the
 [exchange guide](https://github.com/QTSurfer/sdk-python/blob/main/docs/exchange.md) for

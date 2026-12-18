@@ -135,9 +135,7 @@ A strategy can also detach its own source. Its attachment ends as `DETACHED` wit
 
 Once a compiled strategy has passed its sandbox trial, subsequent runs start directly in `LIVE`.
 Pass `sandbox=True` in `StartLiveRequest` to run it through `SANDBOX` again, for example to inspect
-its WebSocket signal history while debugging. The field is available with
-`qtsurfer-api-client==0.128.25` or newer; the SDK dependency pin is updated after that client
-release is published.
+its WebSocket signal history while debugging.
 
 ## Run IDs and stream URLs
 
@@ -219,8 +217,8 @@ for account in paper.accounts:
 
 Without a `paper` block, paper reads raise `QTSError` with status `404`.
 `get_live_run_paper(run_id)` reads the current snapshot, including per-instrument realised PnL,
-position marks, and account/instrument unrealised and total PnL where available. Positions opened
-or changed since the last mark do not have mark values yet.
+position marks, and account/instrument unrealised and total PnL where available. An open position
+is valued at its instrument's price in the account's latest mark when that mark contains it.
 
 `get_live_run_paper_equity(run_id, currency=None, instrument=None, measure=None, since_ms=None,
 out_mode=None, resample=None, differential=None, cursor=None, limit=None)` returns one equity-curve
@@ -241,6 +239,61 @@ equity = session.get_live_run_paper_equity(
 )
 next_curve = session.get_next_live_run_paper_equity(run.run_id, equity)
 ```
+
+### Paper totals and several instruments
+
+Read totals per quote currency and optionally request rolling PnL windows. Keep the prior totals
+when an ETag-based read returns `not_modified`. If an account has no current valuation, its
+currency's total can be partial.
+
+```python
+snapshot = session.get_live_run_paper_summary(run.run_id, windows=["1h", "24h"])
+latest = session.get_live_run_paper_summary(
+    run.run_id, windows=["1h", "24h"], if_none_match=snapshot.etag
+)
+summary = snapshot.summary if latest.not_modified else latest.summary
+
+curves = session.get_live_run_paper_equity_curves(run.run_id, ["ETH/USDT", "BTC/USDT"])
+```
+
+The multi-instrument read is unpaged and keeps the requested instrument order. It accepts the
+single-curve transform and start-time options. Trade outcome ratios such as profit factor and
+expectancy are absent when undefined.
+
+### Additional paper reads
+
+Use the public `qtsurfer.api.client.api.live_execution` endpoints through `session.call` for sorted
+instruments (`get_live_run_paper_instruments`), hourly or daily PnL (`get_live_run_paper_pnl`), and
+cross-run totals, account pages or curves (`get_live_paper_runs_summary`,
+`get_live_paper_accounts`, `get_live_paper_curves_across_runs`). For conditional reads call
+`sync_detailed`, pass `if_none_match`, and keep the previous data on `304`.
+
+```python
+from qtsurfer.api.client.api.live_execution import get_live_paper_accounts
+
+response = session.call(
+    lambda client: get_live_paper_accounts.sync_detailed(client=client, limit=25)
+)
+if response.status_code == 200:
+    accounts = response.parsed.accounts
+```
+
+### Recorded attachment signals
+
+Start an empty run with `StartLiveRequest(sources=[], store_signals=True)` to retain each
+attachment's published signals. Watch the attachment's `signals_upload` status and then use the
+public `get_live_attachment_signals` client endpoint for the Lastra download links. The recordings
+count against your storage quota and stay available after the run stops. Delete them through
+`delete_live_attachment_signals` when you no longer need them.
+
+## Recover after a WebSocket reconnect
+
+The owner-only `run:<runId>` channel in AsyncAPI 0.5.0 reports what changed and retains no state.
+When using an external WebSocket client, call `get_live_run_snapshot` after subscribing and again
+after each reconnect. On a notice, reread the snapshot for `run` or `attachments`, and
+`get_live_run_deliveries` for `deliveries`. Ignore unrecognized change categories.
+For missing signals on `sig:<runId>`, follow the REST recovery procedure below. The owner can
+recover retained signals from both stages of a promoted run and distinguish them by `stage`.
 
 ## List owned runs
 

@@ -106,3 +106,57 @@ The result is `Completed`, and its processed point count can be below the planne
 Detaching leaves orders and positions as they were. For entry sizing, the configured percentage
 applies to the account's funds, capped by the available balance. Strategy code can override the
 percentage for an individual entry.
+
+## Simulate a late attachment
+
+To model a live source that arrives later than the prepared data starts, pass `offset` as a
+duration after the first data point or as an ISO date-time. An optional `attach_delay` adds to that
+time. The server attaches on the first point at or after the resulting time and reports the
+effective epoch millisecond in `attachedAt`. An attach outside the usable range fails.
+
+```python
+accepted = session.execute(
+    exchange_id="binance",
+    type_="ticker",
+    prepare_job_id=prepare_job_id,
+    strategy_id=strategy_id,
+    offset="10m",
+    attach_delay="5s",
+)
+
+sweep = session.sweep(
+    exchange_id="binance",
+    type_="ticker",
+    request_id=prepare_job_id,
+    strategy_id=strategy_id,
+    params={"lookback": {"values": [10, 20]}},
+    offsets=["5m", "10m"],
+    attach_delay="5s",
+)
+```
+
+A multi-offset sweep takes 2–16 distinct offsets of the same kind (all durations or all
+date-times). It cannot be combined with a single `offset` or with walk-forward. Quotas count
+`total_runs`, the product of `grid_size` and the number of offsets. The default `robust`
+leaderboard ranks each vector at its worst offset and carries its rows in `by_offset`. Request
+`order=natural` through the generated order enum for a flat leaderboard. Pass one of the sweep's
+offsets to `get_sweep_result(..., offset=...)` or `get_sweep_sensitivity(..., offset=...)` to read
+the selected offset alone.
+
+## Execution and trade outcomes
+
+Both `execute` and `sweep` accept a `SweepBaseConfig` with an `ExecutionEmulator`:
+
+```python
+from qtsurfer_sdk import ExecutionEmulator, SweepBaseConfig
+
+base_config = SweepBaseConfig(emulator=ExecutionEmulator(kind="classic"))
+```
+
+The result reports the applied emulator configuration. Pool emulators default to the next bar's
+close for backtests and sweeps. Job IDs also depend on the execution engine version. After an
+engine upgrade the same input can produce a new job ID.
+
+Backtest results and sweep rows include trade-outcome metrics such as profit factor, expectancy,
+and recovery factor when defined. A sweep row's `refused_orders` describes refused simulated
+orders. The backtest equivalent is the `strategy.orders-refused` notice.

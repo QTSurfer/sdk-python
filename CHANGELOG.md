@@ -2,6 +2,24 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.14.0] — 2026-12-18
+
+### Added
+
+- Read plan-delayed market listings and delistings with `get_exchange_listings` and
+  `get_next_exchange_listings`.
+- Simulate late attachment with `offset` and `attach_delay` on a backtest or sweep. Pass `offsets`
+  to compare parameter vectors across several attach points, or select a single offset in a
+  leaderboard or sensitivity read. Backtests and sweeps accept execution emulator settings.
+- Read per-currency paper totals and rolling PnL windows with
+  `get_live_run_paper_summary`, including conditional requests, and batch instrument curves
+  with `get_live_run_paper_equity_curves`.
+
+### Changed
+
+- Adopt OpenAPI 0.128.99. Paper snapshots expose trade-outcome metrics, and sweep results
+  include refused orders and per-offset diagnostics where available.
+
 ## [0.13.0] — 2026-12-01
 
 ### Added

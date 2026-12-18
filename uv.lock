@@ -725,21 +725,21 @@ wheels = [
 
 [[package]]
 name = "qtsurfer-api-client"
-version = "0.128.81"
+version = "0.128.99"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx" },
     { name = "python-dateutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/93/6c/9be096f4d7cdcd9dbed82a7e5deee6f0015137d8204c0d1aedda4ba5f0f3/qtsurfer_api_client-0.128.81.tar.gz", hash = "sha256:81d30232dd499982771b6ec6547789d24350d040acddf2679b4a2301dbab9e14", size = 323822, upload-time = "2026-12-01T22:02:52.075Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2e/f8/694ca0112ae73f1cb2e4fe6e1f9fe514b06c514ed7dde8b950804814a533/qtsurfer_api_client-0.128.99.tar.gz", hash = "sha256:30556290a6951c173ebe315290feadcbe3d22596aafe7c0bfb289e77aa3ecefa", size = 379329, upload-time = "2026-12-18T12:54:32.436Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/be/2a71b3b39b1222d2c4190c4b2d4f9cfe2049ad789524c82f58edb26d3c4b/qtsurfer_api_client-0.128.81-py3-none-any.whl", hash = "sha256:5017697c50fae600eb0a20e12d9f3d8a91f5ca40c32925ea075ccb575764c607", size = 488981, upload-time = "2026-12-01T22:02:50.699Z" },
+    { url = "https://files.pythonhosted.org/packages/19/dc/c4beb785589d4d0daa2cca8e96e7c408a192588d4e4c792fd1b3fb0812f4/qtsurfer_api_client-0.128.99-py3-none-any.whl", hash = "sha256:8407044857ff11d731ceb0f9a0957c0b34618339a07333884e066e8c302ff783", size = 574617, upload-time = "2026-12-18T12:54:30.783Z" },
 ]
 
 [[package]]
 name = "qtsurfer-sdk"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -759,7 +759,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.23,<1" },
-    { name = "qtsurfer-api-client", specifier = "==0.128.81" },
+    { name = "qtsurfer-api-client", specifier = "==0.128.99" },
 ]
 
 [package.metadata.requires-dev]
