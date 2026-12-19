@@ -1,6 +1,6 @@
 # API coverage
 
-This SDK targets OpenAPI **0.128.99** through `qtsurfer-api-client==0.128.99`.
+This SDK targets OpenAPI **0.128.101** through `qtsurfer-api-client==0.128.101`.
 Every OpenAPI operation is accounted for below. Endpoint-only entries
 are deliberate choices, called with `session.call(...)`.
 
@@ -10,7 +10,7 @@ are deliberate choices, called with `session.call(...)`.
 | Exchange | `list_exchanges`, `list_instruments` | `download_tickers` and `download_klines` use the API client's public binary adapters. |
 | Strategy | `compile_strategy`, `validate_strategy`, `get_strategy`, `list_strategies(include_deleted)`, `get_strategy_code`, `delete_strategy` | `compile_strategy` adapts `text/plain`, unsupported by the generator, and returns plan `requires`; `402` refusals expose an optional upgrade URL. Deleted entries carry `deleted_at`. |
 | Backtesting | `prepare`, `get_prepare_status`, `execute`, `get_backtest_result`, `cancel_backtest` | Explicit stages preserve durable job ids for application-owned polling. `prepare` returns the effective plan cadence; plan cadence refusals are typed non-retryable `402` errors. |
-| Sweeps | `sweep`, `get_sweep_result`, `get_sweep_sensitivity`, `get_sweep_run_equity_curve`, `cancel_sweep` | The caller owns pagination and polling policy. |
+| Sweeps | `sweep`, `get_sweep_result`, `get_sweep_sensitivity`, `get_sweep_run_equity_curve`, `cancel_sweep`, `sweep_group`, `get_sweep_group_result`, `cancel_sweep_group` | The caller owns pagination and polling policy. |
 | Dataset | `create_dataset`, `list_datasets(include_deleted, collection_id)`, `get_dataset`, `delete_dataset`, `open_dataset_upload`, `upload_dataset_file`, `finalize_dataset_upload`, `get_dataset_upload` | `import_dataset` and `get_dataset_import` remain generated-client operations. Managed imports use plan cadence defaults; DEX per-trade history is retained when included in plan. Deleted entries carry `deleted_at`; presigned upload bytes never carry the API token. |
 | Account | `get_account`, `get_account_usage` | `api_key_expires_at` identifies when the API key stops working; it matches `key_exp` on the token. `max_sweep_cartesian` reports the account's Cartesian sweep cap; check shared storage before retaining signals. |
 | Live Execution | `start_live`, `attach_live_source`, `detach_live_source`, `get_live`, `get_live_run`, `get_live_run_snapshot`, `stop_live`, `list_live`, `list_public_live`, `update_live`, `update_live_params`, `send_live_command`, `get_live_signals`, `get_next_live_signals`, `get_live_run_deliveries`, `get_live_run_instruments`, `get_live_run_trades`, `get_live_run_paper`, `get_live_run_paper_equity`, `get_next_live_run_paper_equity` | A run can wait without a source, or read multiple sources on one feed; attachment calls report acceptance and the run reports progress. `sandbox_minutes` controls the plan-aware minimum trial length and is present on start/current-run responses. Paper simulation is opt-in; accounts can be per currency or per instrument. Paper equity exposes the shared curve contract and continuation preserves filters. `mint_live_connection_token` remains generated-client only because the SDK has no managed WebSocket client. |
@@ -46,6 +46,9 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `cancelSweep` | `cancel_sweep` | [Backtesting](backtesting.md) |
 | `getSweepSensitivity` | `get_sweep_sensitivity` | [Backtesting](backtesting.md) |
 | `getSweepRunEquityCurve` | `get_sweep_run_equity_curve` | [Backtesting](backtesting.md) |
+| `executeSweepGroup` | `sweep_group` | [Backtesting](backtesting.md#sweep-several-datasets-at-once) |
+| `getSweepGroupResult` | `get_sweep_group_result` | [Backtesting](backtesting.md#sweep-several-datasets-at-once) |
+| `cancelSweepGroup` | `cancel_sweep_group` | [Backtesting](backtesting.md#sweep-several-datasets-at-once) |
 | `createDataset` | `create_dataset` | [Datasets](datasets.md) |
 | `listDatasets` | `list_datasets(include_deleted=False, collection_id=None)` | [Datasets](datasets.md) |
 | `getDataset` | `get_dataset` | [Datasets](datasets.md) |

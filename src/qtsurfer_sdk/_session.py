@@ -598,6 +598,21 @@ class AuthenticatedSession:
 
         return wf.cancel_sweep(self, **kwargs)
 
+    def sweep_group(self, **kwargs):
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.sweep_group(self, **kwargs)
+
+    def get_sweep_group_result(self, **kwargs):
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_sweep_group_result(self, **kwargs)
+
+    def cancel_sweep_group(self, **kwargs):
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.cancel_sweep_group(self, **kwargs)
+
     def create_dataset(
         self, *, name: str, instrument: str, collection_id: str | None = None
     ) -> DatasetCreated | None:

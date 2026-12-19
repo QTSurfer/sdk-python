@@ -26,7 +26,9 @@ from qtsurfer.api.client import AuthenticatedClient
 from qtsurfer.api.client._generated.models import (
     Account,
     AccountUsage,
+    AttachContext,
     AttachLiveSourceRequest,
+    CancelSweepGroupResponse200,
     Collection,
     CollectionCreateRequest,
     CollectionDeleted,
@@ -43,9 +45,13 @@ from qtsurfer.api.client._generated.models import (
     ErrorNextCall,
     ExchangeListingPage,
     ExecuteBacktestBody,
+    ExecuteSweepGroupAccepted,
+    ExecuteSweepGroupRequest,
+    ExecuteSweepGroupResult,
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
     GetLiveRunSignalsOrder,
+    GetSweepGroupResultRank,
     InstrumentListResponse,
     InsufficientScopeError,
     ListDatasetsResponse200,
@@ -130,6 +136,11 @@ def _parsed_response(response: Response[T]) -> T | None:
             upgrade_url=upgrade_url if isinstance(upgrade_url, str) else None,
         )
     return cast(T | None, response.parsed)
+
+
+def _attach_context(value: Mapping[str, str] | None) -> AttachContext | Unset:
+    """Build the request's ``attachContext`` map, or leave the field out."""
+    return AttachContext.from_dict(dict(value)) if value is not None else UNSET
 
 
 # ---------------------------------------------------------------- catalog
@@ -897,8 +908,14 @@ def execute(
     base_config: SweepBaseConfig | None = None,
     offset: str | None = None,
     attach_delay: str | None = None,
+    attach_context: Mapping[str, str] | None = None,
 ):
-    """Run a compiled strategy, optionally attaching it late or selecting an execution emulator."""
+    """Run a compiled strategy, optionally attaching it late or selecting an execution emulator.
+
+    ``attach_context`` is a flat text-to-text map the strategy reads in ``onAttach``, as it
+    reads a notice's data live. It is part of the job: the same request with another map is
+    another job.
+    """
     from qtsurfer.api.client._generated.api.backtesting import execute_backtest
 
     body = ExecuteBacktestBody(
@@ -908,6 +925,7 @@ def execute(
         base_config=base_config if base_config is not None else UNSET,
         offset=offset if offset is not None else UNSET,
         attach_delay=attach_delay if attach_delay is not None else UNSET,
+        attach_context=_attach_context(attach_context),
     )
     ds = DataSourceType(type_)
     return _parsed_call(
@@ -970,8 +988,13 @@ def sweep(
     offset: str | None = None,
     offsets: Sequence[str] | None = None,
     attach_delay: str | None = None,
+    attach_context: Mapping[str, str] | None = None,
 ):
-    """Submit a parameter sweep, optionally ranking vectors by their worst attach offset."""
+    """Submit a parameter sweep, optionally ranking vectors by their worst attach offset.
+
+    ``attach_context`` is one flat text-to-text map that the strategy of every run reads in
+    ``onAttach``. It is part of the sweep: the same grid with another map is another sweep.
+    """
     from qtsurfer.api.client._generated.api.backtesting import execute_sweep
 
     spec_kwargs: dict[str, Any] = {}
@@ -996,6 +1019,7 @@ def sweep(
         offset=offset if offset is not None else UNSET,
         offsets=list(offsets) if offsets is not None else UNSET,
         attach_delay=attach_delay if attach_delay is not None else UNSET,
+        attach_context=_attach_context(attach_context),
         **body_kwargs,
     )
     ds = DataSourceType(type_)
@@ -1096,6 +1120,105 @@ def cancel_sweep(
     return _parsed_call(
         session,
         lambda c: cancel_sweep.sync_detailed(exchange_id, ds, request_id, sweep_id, client=c),
+    )
+
+
+def sweep_group(
+    session: AuthenticatedSession,
+    *,
+    type_: str,
+    strategy_id: str,
+    params: dict[str, Any],
+    sampler: str = "grid",
+    objective: str = "sharpe",
+    samples: int | None = None,
+    seed: int | None = None,
+    collection_id: str | None = None,
+    exclude_dataset_ids: Sequence[str] | None = None,
+    dataset_ids: Sequence[str] | None = None,
+    base_config: SweepBaseConfig | None = None,
+    offset: str | None = None,
+    attach_delay: str | None = None,
+) -> ExecuteSweepGroupAccepted | None:
+    """Sweep one grid over several of your datasets and rank each vector across all of them.
+
+    Name the datasets in exactly one of two ways: ``collection_id`` (optionally with
+    ``exclude_dataset_ids``) or ``dataset_ids``. Nothing is prepared first; every dataset runs
+    over the whole span of its current version. ``offset`` and ``attach_delay`` apply to every
+    dataset. The accepted response carries the frozen dataset list and the ``group_id``.
+    """
+    from qtsurfer.api.client._generated.api.backtesting import execute_sweep_group
+
+    spec_kwargs: dict[str, Any] = {}
+    if samples is not None:
+        spec_kwargs["samples"] = samples
+    if seed is not None:
+        spec_kwargs["seed"] = seed
+    spec = SweepSpecRequest(
+        params=SweepSpecRequestParams.from_dict(params),
+        sampler=SweepSpecRequestSampler(sampler),
+        objective=SweepSpecRequestObjective(objective),
+        **spec_kwargs,
+    )
+    body = ExecuteSweepGroupRequest(
+        strategy_id=strategy_id,
+        sweep=spec,
+        base_config=base_config if base_config is not None else UNSET,
+        collection_id=collection_id if collection_id is not None else UNSET,
+        exclude_dataset_ids=(
+            list(exclude_dataset_ids) if exclude_dataset_ids is not None else UNSET
+        ),
+        dataset_ids=list(dataset_ids) if dataset_ids is not None else UNSET,
+        offset=offset if offset is not None else UNSET,
+        attach_delay=attach_delay if attach_delay is not None else UNSET,
+    )
+    ds = DataSourceType(type_)
+    return cast(
+        ExecuteSweepGroupAccepted | None,
+        _parsed_call(session, lambda c: execute_sweep_group.sync_detailed(ds, client=c, body=body)),
+    )
+
+
+def get_sweep_group_result(
+    session: AuthenticatedSession,
+    *,
+    type_: str,
+    group_id: str,
+    rank: str | GetSweepGroupResultRank | None = None,
+) -> ExecuteSweepGroupResult | None:
+    """Read a group's status, progress and cross-dataset leaderboard.
+
+    ``rank`` is ``winRate`` (the default), ``profitRatio`` or ``total``. While the group is
+    ``RUNNING`` the leaderboard counts only the datasets that have finished; read again until
+    its status is no longer ``RUNNING``.
+    """
+    from qtsurfer.api.client._generated.api.backtesting import get_sweep_group_result as endpoint
+
+    ds = DataSourceType(type_)
+    return cast(
+        ExecuteSweepGroupResult | None,
+        _parsed_call(
+            session,
+            lambda c: endpoint.sync_detailed(
+                ds,
+                group_id,
+                client=c,
+                rank=GetSweepGroupResultRank(rank) if rank is not None else UNSET,
+            ),
+        ),
+    )
+
+
+def cancel_sweep_group(
+    session: AuthenticatedSession, *, type_: str, group_id: str
+) -> CancelSweepGroupResponse200 | None:
+    """Request cancellation of a group and of the sweep of every dataset in it."""
+    from qtsurfer.api.client._generated.api.backtesting import cancel_sweep_group as endpoint
+
+    ds = DataSourceType(type_)
+    return cast(
+        CancelSweepGroupResponse200 | None,
+        _parsed_call(session, lambda c: endpoint.sync_detailed(ds, group_id, client=c)),
     )
 
 

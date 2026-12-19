@@ -2,6 +2,25 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.15.0] — 2026-12-19
+
+### Added
+
+- Rank one parameter grid across several of your datasets with `sweep_group`, naming them with
+  `collection_id` (and `exclude_dataset_ids`) or `dataset_ids`. Read the cross-dataset leaderboard with
+  `get_sweep_group_result`, optionally ordered with `rank`, and stop a group with
+  `cancel_sweep_group`. The caller polls until the status is no longer `RUNNING`, as for a sweep.
+- Give the strategy the data a notice carries live by passing `attach_context`, a flat text-to-text
+  map, to `execute` or `sweep`. The strategy reads it in `onAttach`, and the map is part of the job or
+  sweep.
+
+### Changed
+
+- Adopt OpenAPI 0.128.101 (`qtsurfer-api-client==0.128.101`). Backtest, sweep, and group results
+  carry `run_info` with the versions and configuration fingerprint that produced them. Paper
+  snapshots and summaries carry it too, and each paper account reports the `effective` emulator and
+  economy it trades on.
+
 ## [0.14.0] — 2026-12-18
 
 ### Added

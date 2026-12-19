@@ -220,6 +220,11 @@ Without a `paper` block, paper reads raise `QTSError` with status `404`.
 position marks, and account/instrument unrealised and total PnL where available. An open position
 is valued at its instrument's price in the account's latest mark when that mark contains it.
 
+The snapshot's `run_info` says what produced the run: `api_version`, `contract_version`, a
+`config_hash` of the strategy and `paper` block, and `engine_versions` and `first_data_at` where
+recorded. Each account's `effective` reports the `emulator` and `economy` it trades on, every default
+filled in, when the account has recorded them.
+
 `get_live_run_paper_equity(run_id, currency=None, instrument=None, measure=None, since_ms=None,
 out_mode=None, resample=None, differential=None, cursor=None, limit=None)` returns one equity-curve
 response with `meta` and `gaps`. Select a currency account with `currency`, or an instrument account

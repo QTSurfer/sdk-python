@@ -177,6 +177,24 @@ session.get_sweep_run_equity_curve(..., run_ix=0)  # a retained trial's curve
 session.cancel_sweep(...)
 ```
 
+`execute` and `sweep` accept `attach_context`, a flat text-to-text map such as
+`{"risk.score": "72"}` that the strategy reads in `onAttach`. To rank each parameter vector across
+several of your datasets at once, submit a group and poll it until it is no longer `RUNNING`:
+
+```python
+group = session.sweep_group(
+    type_="ticker",
+    strategy_id=sid,
+    params={"cycle.seconds": {"values": [10, 20, 30]}},
+    collection_id=collection_id,  # or dataset_ids=[...]
+)
+result = session.get_sweep_group_result(type_="ticker", group_id=group.group_id)
+session.cancel_sweep_group(type_="ticker", group_id=group.group_id)
+```
+
+See the [backtesting guide](https://github.com/QTSurfer/sdk-python/blob/main/docs/backtesting.md)
+for every parameter and default, the group statuses, and `run_info` on results.
+
 ### Datasets (bring your own data)
 
 ```python
