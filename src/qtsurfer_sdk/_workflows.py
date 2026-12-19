@@ -13,12 +13,13 @@ data without the SDK hiding the API shape.
 
 from __future__ import annotations
 
+import math
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, TypeVar, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, NoReturn, TypeVar, cast
 from urllib.parse import parse_qs, urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -45,6 +46,7 @@ from qtsurfer.api.client._generated.models import (
     ErrorNextCall,
     ExchangeListingPage,
     ExecuteBacktestBody,
+    ExecuteBacktestBodyParams,
     ExecuteSweepGroupAccepted,
     ExecuteSweepGroupRequest,
     ExecuteSweepGroupResult,
@@ -107,40 +109,83 @@ def _parsed_call(
     session: AuthenticatedSession,
     fn: Callable[[AuthenticatedClient], Response[T]],
 ) -> T | None:
-    """Run a generated detailed call so the session can observe and refresh a 401."""
-    return _parsed_response(session.call(fn))
+    """Run a generated detailed call so the session can observe and refresh a 401.
+
+    A documented error status whose body is not the API's JSON error (a gateway's ``429`` with
+    no body, an HTML page, JSON without ``code``) still raises :class:`QTSError`, with its
+    ``status`` and ``retry_after``, instead of the generated parser's ``KeyError`` or
+    ``ValueError``.
+    """
+    session._forget_response()
+    try:
+        response = session.call(fn)
+    except (KeyError, TypeError, ValueError) as exc:
+        raw = session._last_response()
+        if raw is None or raw.is_success:
+            raise
+        _raise_http_error(raw.status_code, raw.headers, None, cause=exc)
+    return _parsed_response(response)
 
 
 def _parsed_response(response: Response[T]) -> T | None:
     if not 200 <= response.status_code < 300:
-        error = response.parsed
-        message = getattr(error, "message", None) or f"HTTP {response.status_code}"
-        reason = getattr(error, "reason", None)
-        next_call = getattr(error, "next_", None)
-        required = getattr(error, "required", None)
-        retryable = getattr(error, "retryable", None)
-        upgrade_url = getattr(error, "upgrade_url", None)
-        if isinstance(required, str):
-            raise QTSInsufficientScopeError(
-                message,
-                required=required,
-                status=response.status_code,
-            )
-        raise QTSError(
-            message,
-            status=response.status_code,
-            reason=reason if isinstance(reason, str) else None,
-            next_call=next_call if isinstance(next_call, ErrorNextCall) else None,
-            retry_after=response.headers.get("Retry-After"),
-            retryable=retryable if isinstance(retryable, bool) else None,
-            upgrade_url=upgrade_url if isinstance(upgrade_url, str) else None,
-        )
+        _raise_http_error(response.status_code, response.headers, response.parsed)
     return cast(T | None, response.parsed)
+
+
+def _raise_http_error(
+    status_code: int,
+    headers: Mapping[str, str],
+    error: object,
+    *,
+    cause: BaseException | None = None,
+) -> NoReturn:
+    message = getattr(error, "message", None) or f"HTTP {status_code}"
+    reason = getattr(error, "reason", None)
+    next_call = getattr(error, "next_", None)
+    required = getattr(error, "required", None)
+    retryable = getattr(error, "retryable", None)
+    upgrade_url = getattr(error, "upgrade_url", None)
+    if isinstance(required, str):
+        raise QTSInsufficientScopeError(message, required=required, status=status_code)
+    raise QTSError(
+        message,
+        status=status_code,
+        cause=cause,
+        reason=reason if isinstance(reason, str) else None,
+        next_call=next_call if isinstance(next_call, ErrorNextCall) else None,
+        retry_after=headers.get("Retry-After"),
+        retryable=retryable if isinstance(retryable, bool) else None,
+        upgrade_url=upgrade_url if isinstance(upgrade_url, str) else None,
+    )
 
 
 def _attach_context(value: Mapping[str, str] | None) -> AttachContext | Unset:
     """Build the request's ``attachContext`` map, or leave the field out."""
     return AttachContext.from_dict(dict(value)) if value is not None else UNSET
+
+
+def _execute_params(
+    value: Mapping[str, int | float | str | bool] | None,
+) -> ExecuteBacktestBodyParams | Unset:
+    """Build the request's ``params`` vector, or leave the field out.
+
+    Only what costs nothing is checked here: every value must be a number, text or boolean.
+    A list or mapping is a sweep axis, and ``None`` is not a value (leave the key out). The
+    server applies its own limits (entry count, key names, declared properties). An empty
+    mapping is the same as no vector and is not sent.
+    """
+    if not value:
+        return UNSET
+    for name, item in value.items():
+        if not isinstance(item, (bool, int, float, str)):
+            raise ValueError(
+                f"params[{name!r}] must be a number, text or boolean, not {type(item).__name__}:"
+                " a list is a sweep axis (use sweep()) and None is not a value (leave the key out)"
+            )
+        if isinstance(item, float) and not math.isfinite(item):
+            raise ValueError(f"params[{name!r}] must be a finite number, not {item!r}")
+    return ExecuteBacktestBodyParams.from_dict(dict(value))
 
 
 # ---------------------------------------------------------------- catalog
@@ -805,6 +850,7 @@ def compile_strategy(session: AuthenticatedSession, source: str):
         raise QTSCompileError(
             f"compile failed: HTTP {resp.status_code}: {resp.text[:300]}",
             status=resp.status_code,
+            retry_after=resp.headers.get("Retry-After"),
         )
     return CompileStrategyResponse200.from_dict(resp.json())
 
@@ -906,11 +952,18 @@ def execute(
     strategy_id: str,
     store_signals: bool = False,
     base_config: SweepBaseConfig | None = None,
+    params: Mapping[str, int | float | str | bool] | None = None,
     offset: str | None = None,
     attach_delay: str | None = None,
     attach_context: Mapping[str, str] | None = None,
 ):
     """Run a compiled strategy, optionally attaching it late or selecting an execution emulator.
+
+    ``params`` is one parameter vector for this run: a flat map of strategy property name to a
+    number, text or boolean, applied without recompiling. Leave a property out to keep its
+    default. A list is not accepted (``ValueError``); a range or list belongs to :func:`sweep`.
+    It is part of the job: two vectors over one prepare are two jobs. An unknown property name
+    fails the job on the server rather than running at the defaults.
 
     ``attach_context`` is a flat text-to-text map the strategy reads in ``onAttach``, as it
     reads a notice's data live. It is part of the job: the same request with another map is
@@ -923,6 +976,7 @@ def execute(
         strategy_id=strategy_id,
         store_signals=store_signals,
         base_config=base_config if base_config is not None else UNSET,
+        params=_execute_params(params),
         offset=offset if offset is not None else UNSET,
         attach_delay=attach_delay if attach_delay is not None else UNSET,
         attach_context=_attach_context(attach_context),

@@ -270,6 +270,208 @@ def test_workflow_error_preserves_retryable_flag(token, httpx_mock):
     assert exc_info.value.retry_after == "5"
 
 
+def _submit_prepare(session):
+    return session.prepare(
+        exchange_id="binance",
+        type_="ticker",
+        instrument="BTC/USDT",
+        from_="2026-08-01",
+        to="2026-08-02",
+    )
+
+
+def _submit_execute(session):
+    return session.execute(
+        exchange_id="binance", type_="ticker", prepare_job_id="prepare-1", strategy_id="strategy-1"
+    )
+
+
+def _submit_sweep(session):
+    return session.sweep(
+        exchange_id="binance",
+        type_="ticker",
+        request_id="prepare-1",
+        strategy_id="strategy-1",
+        params={"cycle.seconds": {"values": [10, 20]}},
+    )
+
+
+def _submit_sweep_group(session):
+    return session.sweep_group(
+        type_="ticker",
+        strategy_id="strategy-1",
+        params={"cycle.seconds": {"values": [10, 20]}},
+        dataset_ids=["ds-1", "ds-2"],
+    )
+
+
+SUBMITS = [
+    ("/backtest/binance/ticker/prepare", _submit_prepare),
+    ("/backtest/binance/ticker/execute", _submit_execute),
+    ("/backtest/binance/ticker/executeSweep/prepare-1", _submit_sweep),
+    ("/backtest/user/ticker/executeSweepGroup", _submit_sweep_group),
+]
+
+# What a gateway in front of the API sends: no JSON error, with or without Retry-After.
+GATEWAY_429 = [
+    pytest.param({"content": b""}, id="empty"),
+    pytest.param(
+        {"content": b"<html>Too Many Requests</html>", "headers": {"content-type": "text/html"}},
+        id="html",
+    ),
+    pytest.param({"json": {"error": "Too Many Requests"}}, id="json-without-code"),
+]
+
+
+@pytest.mark.parametrize(("path", "submit"), SUBMITS)
+@pytest.mark.parametrize("retry_after", [None, "7"])
+@pytest.mark.parametrize("body", GATEWAY_429)
+def test_submit_rate_limited_by_a_gateway_raises_qts_error(
+    token, httpx_mock, path, submit, body, retry_after
+):
+    headers = {**body.get("headers", {}), **({"Retry-After": retry_after} if retry_after else {})}
+    httpx_mock.add_response(
+        url=f"{BASE}{path}",
+        method="POST",
+        status_code=429,
+        **{**body, "headers": headers},
+    )
+
+    with pytest.raises(QTSError) as exc_info:
+        submit(token)
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == retry_after
+    assert exc_info.value.retryable is None
+    assert str(exc_info.value) == "HTTP 429"
+    assert exc_info.value.__cause__ is not None
+
+
+def test_submit_error_body_the_parser_cannot_read_keeps_the_status_for_other_codes(
+    token, httpx_mock
+):
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/binance/ticker/execute",
+        method="POST",
+        status_code=404,
+        content=b"not found",
+    )
+
+    with pytest.raises(QTSError) as exc_info:
+        _submit_execute(token)
+
+    assert exc_info.value.status == 404
+    assert exc_info.value.retry_after is None
+
+
+def test_unreadable_success_body_is_still_an_error_not_a_swallowed_one(token, httpx_mock):
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/binance/ticker/execute",
+        method="POST",
+        status_code=202,
+        json={},
+    )
+
+    with pytest.raises(KeyError):
+        _submit_execute(token)
+
+
+@pytest.mark.parametrize("retry_after", [None, "3"])
+@pytest.mark.parametrize("content", [b"", b"slow down"])
+def test_poll_rate_limited_raises_qts_error_with_retry_after(
+    token, httpx_mock, retry_after, content
+):
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/binance/ticker/prepare/prepare-1",
+        status_code=429,
+        content=content,
+        headers=headers,
+    )
+
+    with pytest.raises(QTSError) as exc_info:
+        token.get_prepare_status(exchange_id="binance", type_="ticker", job_id="prepare-1")
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == retry_after
+
+
+def test_group_poll_rate_limited_raises_qts_error_with_retry_after(token, httpx_mock):
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/user/ticker/executeSweepGroup/group-1",
+        status_code=429,
+        headers={"Retry-After": "2"},
+        json={"error": "Too Many Requests"},
+    )
+
+    with pytest.raises(QTSError) as exc_info:
+        token.get_sweep_group_result(type_="ticker", group_id="group-1")
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == "2"
+
+
+def test_poll_goes_on_after_a_rate_limited_read(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/ticker/prepare/prepare-1"
+    httpx_mock.add_response(url=url, status_code=429, headers={"Retry-After": "1"})
+    httpx_mock.add_response(
+        url=url, json={"contextId": "ctx", "status": "Completed", "size": 0, "completed": 24}
+    )
+
+    with pytest.raises(QTSError):
+        token.get_prepare_status(exchange_id="binance", type_="ticker", job_id="prepare-1")
+    status = token.get_prepare_status(exchange_id="binance", type_="ticker", job_id="prepare-1")
+
+    assert status.status == "Completed"
+
+
+def test_get_backtest_result_hands_back_a_rate_limited_response(token, httpx_mock):
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/binance/ticker/execute/job-1",
+        status_code=429,
+        headers={"Retry-After": "4"},
+    )
+
+    response = token.get_backtest_result(exchange_id="binance", type_="ticker", job_id="job-1")
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "4"
+
+
+def test_a_failed_read_does_not_turn_a_later_local_error_into_its_status(token, httpx_mock):
+    httpx_mock.add_response(
+        url=f"{BASE}/backtest/user/ticker/executeSweepGroup/group-1",
+        status_code=429,
+        headers={"Retry-After": "2"},
+    )
+    with pytest.raises(QTSError):
+        token.get_sweep_group_result(type_="ticker", group_id="group-1")
+
+    with pytest.raises(ValueError, match="GetSweepGroupResultRank"):
+        token.get_sweep_group_result(type_="ticker", group_id="group-1", rank="bogus")
+
+    assert (
+        len(httpx_mock.get_requests(url=f"{BASE}/backtest/user/ticker/executeSweepGroup/group-1"))
+        == 1
+    )
+
+
+def test_compile_strategy_rate_limit_carries_retry_after(token, httpx_mock):
+    httpx_mock.add_response(
+        url=f"{BASE}/strategy",
+        method="POST",
+        status_code=429,
+        headers={"Retry-After": "4"},
+        content=b"slow down",
+    )
+
+    with pytest.raises(QTSError) as exc_info:
+        token.compile_strategy("public class Strategy {}")
+
+    assert exc_info.value.status == 429
+    assert exc_info.value.retry_after == "4"
+
+
 def test_plan_required_error_preserves_optional_upgrade_url(token, httpx_mock):
     httpx_mock.add_response(
         url=f"{BASE}/strategy/strategy-1/validate",
@@ -580,6 +782,32 @@ def test_prepare_passes_dataset_version_id(token, httpx_mock: HTTPXMock):
     payload = json.loads(request.read())
     assert payload["datasetId"] == "dataset-1"
     assert payload["datasetVersionId"] == "version-1"
+
+
+def test_prepare_sends_the_cadence_asked_for_and_reads_the_effective_one(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/kline/prepare"
+    httpx_mock.add_response(
+        url=url, method="POST", status_code=202, json={"jobId": "p-1", "cadence": "5m"}
+    )
+    httpx_mock.add_response(
+        url=url, method="POST", status_code=202, json={"jobId": "p-2", "cadence": "3m"}
+    )
+    common = {
+        "exchange_id": "binance",
+        "type_": "kline",
+        "instrument": "BTC/USDT",
+        "from_": "2026-03-14T10:00:00Z",
+        "to": "2026-03-14T16:00:00Z",
+    }
+
+    asked = token.prepare(**common, cadence="5m")
+    default = token.prepare(**common)
+
+    first, second = httpx_mock.get_requests(url=url, method="POST")
+    assert json.loads(first.read())["cadence"] == "5m"
+    assert "cadence" not in json.loads(second.read())
+    assert asked.cadence == "5m"
+    assert default.cadence == "3m"
 
 
 def test_sweep_serializes_plain_python_arguments(token, httpx_mock: HTTPXMock):
@@ -944,6 +1172,85 @@ def test_execute_sends_attach_context_and_leaves_it_out_when_absent(token, httpx
     assert "attachContext" not in json.loads(second.read())
     assert with_context.job_id == "job-1"
     assert without_context.job_id == "job-2"
+
+
+def test_execute_sends_params_and_leaves_them_out_when_absent(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/ticker/execute"
+    for job_id in ("job-1", "job-2", "job-3"):
+        httpx_mock.add_response(url=url, method="POST", status_code=202, json={"jobId": job_id})
+    common = {
+        "exchange_id": "binance",
+        "type_": "ticker",
+        "prepare_job_id": "prepare-1",
+        "strategy_id": "strategy-1",
+    }
+
+    with_params = token.execute(
+        **common,
+        params={"ema.fast.period": 9, "risk.pct": 0.5, "useStop": True, "mode": "aggressive"},
+    )
+    without_params = token.execute(**common)
+    empty_params = token.execute(**common, params={})
+
+    first, second, third = httpx_mock.get_requests(url=url, method="POST")
+    sent = json.loads(first.read())["params"]
+    assert sent == {"ema.fast.period": 9, "risk.pct": 0.5, "useStop": True, "mode": "aggressive"}
+    assert type(sent["ema.fast.period"]) is int and sent["useStop"] is True
+    assert "params" not in json.loads(second.read())
+    assert "params" not in json.loads(third.read())
+    assert [with_params.job_id, without_params.job_id, empty_params.job_id] == [
+        "job-1",
+        "job-2",
+        "job-3",
+    ]
+
+
+def test_execute_params_travel_with_the_other_optional_fields(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/ticker/execute"
+    httpx_mock.add_response(url=url, method="POST", status_code=202, json={"jobId": "job-1"})
+
+    token.execute(
+        exchange_id="binance",
+        type_="ticker",
+        prepare_job_id="prepare-1",
+        strategy_id="strategy-1",
+        params={"ema.fast.period": 9},
+        offset="10m",
+        attach_context={"risk.score": "72"},
+    )
+
+    body = json.loads(httpx_mock.get_request(url=url, method="POST").read())
+    assert body["params"] == {"ema.fast.period": 9}
+    assert body["offset"] == "10m"
+    assert body["attachContext"] == {"risk.score": "72"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [9, 21],
+        (9, 21),
+        {"values": [9, 21]},
+        {9, 21},
+        None,
+        float("nan"),
+        float("inf"),
+    ],
+    ids=["list", "tuple", "mapping", "set", "none", "nan", "inf"],
+)
+def test_execute_rejects_a_params_value_that_is_not_a_scalar_before_any_request(
+    token, httpx_mock, value
+):
+    with pytest.raises(ValueError, match=r"params\['ema.fast.period'\]"):
+        token.execute(
+            exchange_id="binance",
+            type_="ticker",
+            prepare_job_id="prepare-1",
+            strategy_id="strategy-1",
+            params={"ema.fast.period": value},
+        )
+
+    assert httpx_mock.get_requests(url=f"{BASE}/backtest/binance/ticker/execute") == []
 
 
 def test_sweep_sends_attach_context_and_leaves_it_out_when_absent(token, httpx_mock):

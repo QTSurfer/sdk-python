@@ -9,7 +9,7 @@ are deliberate choices, called with `session.call(...)`.
 | Authentication | `auth`, refresh-on-401, `TokenStore` | `auth()` owns API-key exchange and retries one `401`. |
 | Exchange | `list_exchanges`, `list_instruments` | `download_tickers` and `download_klines` use the API client's public binary adapters. |
 | Strategy | `compile_strategy`, `validate_strategy`, `get_strategy`, `list_strategies(include_deleted)`, `get_strategy_code`, `delete_strategy` | `compile_strategy` adapts `text/plain`, unsupported by the generator, and returns plan `requires`; `402` refusals expose an optional upgrade URL. Deleted entries carry `deleted_at`. |
-| Backtesting | `prepare`, `get_prepare_status`, `execute`, `get_backtest_result`, `cancel_backtest` | Explicit stages preserve durable job ids for application-owned polling. `prepare` returns the effective plan cadence; plan cadence refusals are typed non-retryable `402` errors. |
+| Backtesting | `prepare`, `get_prepare_status`, `execute`, `get_backtest_result`, `cancel_backtest` | Explicit stages preserve durable job ids for application-owned polling. `prepare` returns the effective plan cadence; plan cadence refusals are typed non-retryable `402` errors. `execute` takes one parameter vector as `params`. A `429` raises `QTSError` with `retry_after` (a response from a gateway without a JSON body included), except in `get_backtest_result`, which returns the raw response; [wait and read again](backtesting.md#poll-and-wait-out-a-429). |
 | Sweeps | `sweep`, `get_sweep_result`, `get_sweep_sensitivity`, `get_sweep_run_equity_curve`, `cancel_sweep`, `sweep_group`, `get_sweep_group_result`, `cancel_sweep_group` | The caller owns pagination and polling policy. |
 | Dataset | `create_dataset`, `list_datasets(include_deleted, collection_id)`, `get_dataset`, `delete_dataset`, `open_dataset_upload`, `upload_dataset_file`, `finalize_dataset_upload`, `get_dataset_upload` | `import_dataset` and `get_dataset_import` remain generated-client operations. Managed imports use plan cadence defaults; DEX per-trade history is retained when included in plan. Deleted entries carry `deleted_at`; presigned upload bytes never carry the API token. |
 | Account | `get_account`, `get_account_usage` | `api_key_expires_at` identifies when the API key stops working; it matches `key_exp` on the token. `max_sweep_cartesian` reports the account's Cartesian sweep cap; check shared storage before retaining signals. |
@@ -38,7 +38,7 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `getStrategyCode` | `get_strategy_code` | [Strategy](strategy.md) |
 | `prepareBacktest` | `prepare` | [Backtesting](backtesting.md) |
 | `getPrepareStatus` | `get_prepare_status` | [Backtesting](backtesting.md) |
-| `executeBacktest` | `execute` | [Backtesting](backtesting.md) |
+| `executeBacktest` | `execute` (`params` for one parameter vector) | [Backtesting](backtesting.md#run-one-parameter-vector) |
 | `getBacktestResult` | `get_backtest_result` (raw HTTP response) | [Backtesting](backtesting.md) |
 | `cancelBacktest` | `cancel_backtest` | [Backtesting](backtesting.md) |
 | `executeSweep` | `sweep` | [Backtesting](backtesting.md) |

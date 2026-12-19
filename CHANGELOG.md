@@ -2,6 +2,28 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.16.0] — 2026-12-19
+
+### Added
+
+- Run a backtest with one parameter vector by passing `params` to `execute`: a flat map of strategy
+  property name to a number, text or boolean, applied without recompiling. Use it to re-run a sweep
+  row as an ordinary backtest result with its equity curve. The vector is part of the job. A list, a
+  mapping, `None` or a number that is not finite as a value raises `ValueError` before any request
+  is sent; the server applies the remaining limits. `None` and `{}` leave the field out.
+- Guide for waiting out a `429` while you poll a preparation, a backtest or a sweep, with a loop that
+  honours `Retry-After` and otherwise backs off from 1 s to 30 s. The SDK still does not poll or
+  retry for you.
+
+### Fixed
+
+- A `429` from a gateway in front of the API, with no body, an HTML page or JSON without a `code`,
+  raised the generated parser's `KeyError` or `ValueError` from `prepare`, `execute`, `sweep` and
+  `sweep_group` instead of `QTSError`. It now raises `QTSError` with `status` and `retry_after`,
+  like the same refusal from the API, and so does any other documented error status whose body the
+  parser cannot read.
+- `compile_strategy` now carries `retry_after` on the error it raises for a `429`.
+
 ## [0.15.0] — 2026-12-19
 
 ### Added

@@ -15,6 +15,7 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, TypeVar
 
+import httpx
 from qtsurfer.api.client import AuthenticatedClient as _GenAuthClient
 from qtsurfer.api.client._generated.api.auth.authenticate import (
     sync_detailed as _auth_sync_detailed,
@@ -103,7 +104,14 @@ class AuthenticatedSession:
         # The session client carries the JWT — populated on first auth.
         # Use an empty placeholder token until `ensure_token` runs; the
         # auth_header_name + prefix defaults give `Authorization: Bearer ...`.
-        self.client = _GenAuthClient(base_url=base_url, token="")
+        # It also notes the last response of each thread, so a workflow can still
+        # raise a typed error when the generated parser cannot read an error body.
+        self._seen = threading.local()
+        self.client = _GenAuthClient(
+            base_url=base_url,
+            token="",
+            httpx_args={"event_hooks": {"response": [self._remember_response]}},
+        )
 
     # ---- Token lifecycle ----
 
@@ -176,6 +184,17 @@ class AuthenticatedSession:
                 httpx_client.headers["Authorization"] = f"Bearer {token}"
             else:
                 httpx_client.headers.pop("Authorization", None)
+
+    # ---- Last response, per thread ----
+
+    def _remember_response(self, response: httpx.Response) -> None:
+        self._seen.response = response
+
+    def _forget_response(self) -> None:
+        self._seen.response = None
+
+    def _last_response(self) -> httpx.Response | None:
+        return getattr(self._seen, "response", None)
 
     # ---- Refresh-on-401 plumbing ----
 

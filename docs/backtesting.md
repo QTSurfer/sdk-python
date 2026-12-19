@@ -43,7 +43,8 @@ response = session.get_backtest_result(
 `get_prepare_status(exchange_id, type_, job_id)` reads preparation state. `execute(exchange_id,
 type_, prepare_job_id, strategy_id, store_signals=False)` submits execution; request signal storage
 only when needed because it consumes account quota. `get_backtest_result(...)` returns a raw
-`httpx.Response`: inspect `status_code` (`202` still running, `200` terminal) before parsing JSON.
+`httpx.Response`: inspect `status_code` (`202` still running) and, on a `200`, `state.status`
+(`Completed`, `Aborted` or `Failed` are terminal) before reading `results`.
 `cancel_backtest(exchange_id, type_, job_id)` requests cancellation.
 If `execute()` raises `QTSError` with status `409`, the compiled strategy is incompatible with the
 current platform. Re-register its source with `compile_strategy()` and resubmit with the returned
@@ -66,6 +67,120 @@ response = session.get_backtest_result(
 if response.status_code == 202:
     session.cancel_backtest(exchange_id="binance", type_="ticker", job_id=execution.job_id)
 ```
+
+## Poll, and wait out a `429`
+
+The SDK does not poll and does not retry on its own: you read a job until it ends, and you decide how
+long to wait between reads. A `429` while you do so means "too many requests right now", so wait and
+read again. It can come from the API or from a proxy or gateway in front of it, and the latter often
+sends no `Retry-After` and no JSON body.
+
+| Call | How a `429` reaches you |
+| --- | --- |
+| `prepare`, `execute`, `sweep`, `sweep_group` | `QTSError` with `status == 429` |
+| `get_prepare_status`, `get_sweep_result`, `get_sweep_sensitivity`, `get_sweep_group_result` | `QTSError` with `status == 429` |
+| `get_backtest_result` | Nothing is raised: the `httpx.Response` has `status_code == 429` |
+
+On a `QTSError`, `retry_after` is the text of the `Retry-After` header, or `None` when the response
+has none. It is usually a number of seconds but can also be an HTTP date, so read it as a number
+only when it is one. `retryable` is `False` when waiting will not help, such as a limit of your plan:
+raise instead of waiting. Leave a missing `retryable` (`None`) to your own judgement. `status` and
+`retry_after` are there whatever the body of the response was.
+
+```python
+import time
+
+from qtsurfer_sdk import QTSError, QTSTimeoutError
+
+MAX_WAIT = 30.0  # seconds, for the backoff that stands in for a missing Retry-After
+
+
+def rate_limit_wait(retry_after: str | None, attempt: int) -> float:
+    """Seconds to wait after a 429 (attempt 0, 1, 2...)."""
+    if retry_after is not None and retry_after.strip().isdecimal():
+        return max(float(retry_after), 1.0)  # the server's own wait, in full
+    return min(2.0**attempt, MAX_WAIT)  # no Retry-After, or an HTTP date: 1, 2, 4... up to 30
+
+
+def pause(seconds: float, deadline: float) -> None:
+    time.sleep(max(0.0, min(seconds, deadline - time.monotonic())))
+
+
+def wait_for_prepare(session, *, exchange_id, type_, job_id, timeout=600.0):
+    deadline = time.monotonic() + timeout
+    throttled = 0
+    while time.monotonic() < deadline:
+        try:
+            state = session.get_prepare_status(exchange_id=exchange_id, type_=type_, job_id=job_id)
+        except QTSError as error:
+            if error.status != 429 or error.retryable is False:
+                raise
+            pause(rate_limit_wait(error.retry_after, throttled), deadline)
+            throttled += 1
+            continue
+        throttled = 0
+        if state.status in ("Completed", "Aborted", "Failed"):
+            return state
+        pause(3, deadline)
+    raise QTSTimeoutError(f"prepare {job_id} did not finish in {timeout:.0f} s")
+
+
+def wait_for_result(session, *, exchange_id, type_, job_id, timeout=1800.0):
+    deadline = time.monotonic() + timeout
+    throttled = 0
+    while time.monotonic() < deadline:
+        response = session.get_backtest_result(exchange_id=exchange_id, type_=type_, job_id=job_id)
+        if response.status_code == 429:
+            pause(rate_limit_wait(response.headers.get("Retry-After"), throttled), deadline)
+            throttled += 1
+            continue
+        throttled = 0
+        response.raise_for_status()
+        if response.status_code == 200:
+            body = response.json()
+            if body["state"]["status"] in ("Completed", "Aborted", "Failed"):
+                return body
+        pause(3, deadline)  # a 202 (empty body), or a 200 that is not terminal yet
+    raise QTSTimeoutError(f"backtest {job_id} did not finish in {timeout:.0f} s")
+```
+
+A `Retry-After` the server sends is waited in full. Without one, the wait grows with each
+consecutive `429` (1 s, 2 s, 4 s, up to 30 s) and starts again after a read that is not rate
+limited. The deadline bounds the whole wait. Submitting again after a `429` is safe: the same
+`prepare` or `execute` request gives the same `job_id`, so it does not enqueue the work twice.
+
+## Run one parameter vector
+
+`execute` takes `params`, one parameter vector for this run: a flat mapping of strategy property
+name to a number, text or boolean. It is applied without recompiling the strategy, so compile once
+and run as many vectors as you need. The names are the `name` of each entry in
+`get_strategy(strategy_id).declared_properties`. A property you leave out keeps its default.
+
+```python
+accepted = session.execute(
+    exchange_id="binance",
+    type_="ticker",
+    prepare_job_id=prepare_job_id,
+    strategy_id=strategy_id,
+    params={"ema.fast.period": 9, "ema.slow.period": 21, "risk.pct": 0.5, "useStop": True},
+)
+```
+
+This is the way to read a sweep row as an ordinary backtest result, with its equity curve: pass the
+row's own vector, `params=row.params.to_dict()`, to `execute` over the same prepare, with the same
+`base_config` (an emulator included) and, if the sweep had them, the same `offset`, `attach_delay`
+and `attach_context`. The two then agree on every leaderboard metric.
+
+* The SDK checks only that every value is a number, text or boolean. A list, tuple, mapping or
+  `None` as a value, or a number that is not finite, raises `ValueError` before any request is sent:
+  a list is a sweep axis, so use `sweep`, and `None` is not a value, so leave the key out.
+* The server applies the rest and answers `400` to it: at most 64 entries, valid key names, and the
+  names the platform keeps for itself (`strategyId`, `storeSignals`, `equityCurve`,
+  `backtestEnabled`, `backtestFakeExecution`). A name the strategy does not declare fails the job
+  instead of running at the defaults.
+* `None` (the default) and `{}` leave the field out and run the strategy's own defaults.
+* The vector is part of the job: another vector over the same prepare is another `job_id`, and `9`
+  and `9.0` are the same one.
 
 ## Equity curves and sweeps
 
