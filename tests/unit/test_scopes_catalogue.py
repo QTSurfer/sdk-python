@@ -73,6 +73,11 @@ def test_scope_map_from_get_account_and_discovery(httpx_mock):
             "maxDatasets": 10,
             "maxDatasetBytes": 1000,
             "maxTotalStorageBytes": 2000,
+            "maxLiveRuns": 0,
+            "maxDetachedRuns": 0,
+            "sandboxMinMinutes": 1440,
+            "maxDexPools": 0,
+            "liveInstrumentWildcard": False,
             "_links": {"self": {"href": "/v1/account"}, "usage": {"href": "/v1/account/usage"}},
         },
     )

@@ -2,6 +2,23 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.17.0] — 2026-12-22
+
+### Added
+
+- Compare plan limits without credentials with `get_plans` and revalidate a cached catalogue
+  with `get_plans_snapshot`. The authenticated account reports
+  live-run limits, and live-run snapshots expose their feed status.
+- Check sweep grid and run counts, shards and invalid offsets with `validate_sweep` before
+  submitting work. Read the rejected field path as `QTSError.field` when supplied.
+
+### Changed
+
+- Adopt OpenAPI 0.128.104. Backtest and sweep attach context supports strings, numbers and
+  booleans, with normalized text on readback. Read sweep completion counts and preserve its
+  terminal status when requesting cancellation on a completed sweep.
+- An explicit pool emulator on a new paper run defaults to `nextClose` when landing is omitted.
+
 ## [0.16.0] — 2026-12-19
 
 ### Added

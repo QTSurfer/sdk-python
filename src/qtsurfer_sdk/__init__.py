@@ -25,6 +25,7 @@ from qtsurfer.api.client.models import (
     ExecuteSweepGroupAccepted,
     ExecuteSweepGroupResult,
     ExecuteSweepGroupResultStatus,
+    ExecuteSweepRequest,
     ExecutionEmulator,
     GetLiveRunPaperEquityMeasure,
     GetSweepGroupResultRank,
@@ -43,10 +44,12 @@ from qtsurfer.api.client.models import (
     LiveRunDetail,
     LiveSignalPage,
     LiveTradePage,
+    PlanList,
     PoolDetail,
     PoolListResponse,
     SignalDeliveryPage,
     SweepBaseConfig,
+    SweepValidation,
 )
 
 from qtsurfer_sdk._errors import (
@@ -62,7 +65,14 @@ from qtsurfer_sdk._errors import (
     QTSTimeoutError,
     QTSUploadError,
 )
-from qtsurfer_sdk._session import APIKEY_ENV_VAR, AuthenticatedSession, auth
+from qtsurfer_sdk._session import (
+    APIKEY_ENV_VAR,
+    AuthenticatedSession,
+    PlanCatalogueSnapshot,
+    auth,
+    get_plans,
+    get_plans_snapshot,
+)
 from qtsurfer_sdk._tokens import InMemoryTokenStore, TokenStore
 from qtsurfer_sdk._workflows import LivePaperSummarySnapshot, LiveRunSnapshot
 
@@ -84,6 +94,7 @@ __all__ = [
     "ExecuteSweepGroupResult",
     "ExecuteSweepGroupResultStatus",
     "ExecutionEmulator",
+    "ExecuteSweepRequest",
     "GetLiveRunPaperEquityMeasure",
     "GetSweepGroupResultRank",
     "InstrumentCatalogueResponse",
@@ -104,6 +115,8 @@ __all__ = [
     "LiveRunSnapshot",
     "LiveSignalPage",
     "LiveTradePage",
+    "PlanCatalogueSnapshot",
+    "PlanList",
     "PoolDetail",
     "PoolListResponse",
     "QTSAuthError",
@@ -119,6 +132,9 @@ __all__ = [
     "QTSUploadError",
     "SignalDeliveryPage",
     "SweepBaseConfig",
+    "SweepValidation",
     "TokenStore",
     "auth",
+    "get_plans",
+    "get_plans_snapshot",
 ]

@@ -33,6 +33,9 @@ The hand-written guides mirror the SDK family structure.
 - [Signal channels](https://github.com/QTSurfer/sdk-python/blob/main/docs/signals.md)
 - [API coverage](https://github.com/QTSurfer/sdk-python/blob/main/docs/api-coverage.md)
 
+Use `get_plans()` to compare public plan limits and `session.validate_sweep()` to check a prepared
+sweep before submitting it.
+
 ## Installation
 
 ```bash
@@ -177,8 +180,8 @@ session.get_sweep_run_equity_curve(..., run_ix=0)  # a retained trial's curve
 session.cancel_sweep(...)
 ```
 
-`execute` and `sweep` accept `attach_context`, a flat text-to-text map such as
-`{"risk.score": "72"}` that the strategy reads in `onAttach`. To rank each parameter vector across
+`execute` and `sweep` accept `attach_context`, a map of strings, numbers and booleans such as
+`{"risk.score": 72}` that the strategy reads in `onAttach`. To rank each parameter vector across
 several of your datasets at once, submit a group and poll it until it is no longer `RUNNING`:
 
 ```python

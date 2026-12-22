@@ -84,6 +84,7 @@ from qtsurfer.api.client._generated.models import (
     SweepSpecRequestObjective,
     SweepSpecRequestParams,
     SweepSpecRequestSampler,
+    SweepValidation,
     UpdateLiveParamsRequest,
     UpdateLiveParamsRequestParams,
     UpdateLiveRequest,
@@ -142,6 +143,7 @@ def _raise_http_error(
 ) -> NoReturn:
     message = getattr(error, "message", None) or f"HTTP {status_code}"
     reason = getattr(error, "reason", None)
+    field = getattr(error, "field", None)
     next_call = getattr(error, "next_", None)
     required = getattr(error, "required", None)
     retryable = getattr(error, "retryable", None)
@@ -153,14 +155,15 @@ def _raise_http_error(
         status=status_code,
         cause=cause,
         reason=reason if isinstance(reason, str) else None,
+        field=field if isinstance(field, str) else None,
         next_call=next_call if isinstance(next_call, ErrorNextCall) else None,
-        retry_after=headers.get("Retry-After"),
+        retry_after=headers.get("Retry-After") or headers.get("retry-after"),
         retryable=retryable if isinstance(retryable, bool) else None,
         upgrade_url=upgrade_url if isinstance(upgrade_url, str) else None,
     )
 
 
-def _attach_context(value: Mapping[str, str] | None) -> AttachContext | Unset:
+def _attach_context(value: Mapping[str, str | int | float | bool] | None) -> AttachContext | Unset:
     """Build the request's ``attachContext`` map, or leave the field out."""
     return AttachContext.from_dict(dict(value)) if value is not None else UNSET
 
@@ -955,7 +958,7 @@ def execute(
     params: Mapping[str, int | float | str | bool] | None = None,
     offset: str | None = None,
     attach_delay: str | None = None,
-    attach_context: Mapping[str, str] | None = None,
+    attach_context: Mapping[str, str | int | float | bool] | None = None,
 ):
     """Run a compiled strategy, optionally attaching it late or selecting an execution emulator.
 
@@ -965,9 +968,8 @@ def execute(
     It is part of the job: two vectors over one prepare are two jobs. An unknown property name
     fails the job on the server rather than running at the defaults.
 
-    ``attach_context`` is a flat text-to-text map the strategy reads in ``onAttach``, as it
-    reads a notice's data live. It is part of the job: the same request with another map is
-    another job.
+    ``attach_context`` is a flat map of string, number or boolean values the strategy reads in
+    ``onAttach``, as it reads a notice's data live. Changing the map creates another job.
     """
     from qtsurfer.api.client._generated.api.backtesting import execute_backtest
 
@@ -1042,12 +1044,12 @@ def sweep(
     offset: str | None = None,
     offsets: Sequence[str] | None = None,
     attach_delay: str | None = None,
-    attach_context: Mapping[str, str] | None = None,
+    attach_context: Mapping[str, str | int | float | bool] | None = None,
 ):
     """Submit a parameter sweep, optionally ranking vectors by their worst attach offset.
 
-    ``attach_context`` is one flat text-to-text map that the strategy of every run reads in
-    ``onAttach``. It is part of the sweep: the same grid with another map is another sweep.
+    ``attach_context`` is one flat map of string, number or boolean values that every strategy reads
+    in ``onAttach``. It is part of the sweep: the same grid with another map is another sweep.
     """
     from qtsurfer.api.client._generated.api.backtesting import execute_sweep
 
@@ -1080,6 +1082,26 @@ def sweep(
     return _parsed_call(
         session,
         lambda c: execute_sweep.sync_detailed(exchange_id, ds, request_id, client=c, body=body),
+    )
+
+
+def validate_sweep(
+    session: AuthenticatedSession,
+    *,
+    exchange_id: str,
+    type_: str,
+    request_id: str,
+    body: ExecuteSweepRequest,
+) -> SweepValidation | None:
+    """Check a prepared sweep request without submitting or consuming quota."""
+    from qtsurfer.api.client.api.backtesting import validate_sweep as endpoint
+
+    source_type = DataSourceType(type_)
+    return _parsed_call(
+        session,
+        lambda client: endpoint.sync_detailed(
+            exchange_id, source_type, request_id, client=client, body=body
+        ),
     )
 
 
@@ -1167,7 +1189,7 @@ def cancel_sweep(
     request_id: str,
     sweep_id: str,
 ):
-    """Cancel a running sweep."""
+    """Cancel a running sweep or read the terminal status of a finished sweep."""
     from qtsurfer.api.client._generated.api.backtesting import cancel_sweep
 
     ds = DataSourceType(type_)

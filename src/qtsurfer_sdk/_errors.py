@@ -36,10 +36,12 @@ class QTSError(Exception):
         retry_after: str | None = None,
         retryable: bool | None = None,
         upgrade_url: str | None = None,
+        field: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.reason = reason
+        self.field = field
         self.next_call = next_call
         self.retry_after = retry_after
         self.retryable = retryable

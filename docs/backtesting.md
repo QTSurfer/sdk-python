@@ -278,12 +278,12 @@ orders. The backtest equivalent is the `strategy.orders-refused` notice.
 
 ## Give the strategy notice data
 
-Live, a notice can carry text the strategy reads in `onAttach`. A backtest or sweep takes the same
-text from `attach_context`, a flat map of text to text with the limits of a notice's data: at most
-32 entries, keys such as `risk.score` (lower case, parts separated by `.`, up to 64 characters), and
-string values of 1 to 256 characters. Send a number as text. A key or value outside the limits
-raises `QTSError` with status `400`. The default is `None`: the field is left out and the strategy
-reads no data. `{}` is the same as leaving it out.
+Live notices and `attach_context` accept strings, numbers and booleans. The strategy reads values
+as text in `onAttach`, and results echo the normalized strings. Use at most 32 entries. Keys
+preserve their case, for example `risk.delaySec`, and keys that differ only by case are refused.
+Each key is at most 64 characters, with parts separated by dots. Text values are 1 to 256
+characters. Invalid input raises `QTSError` with status `400`; use `field` and `reason` when supplied.
+The default is `None`. Leaving it out or sending `{}` gives the strategy an empty context.
 
 ```python
 accepted = session.execute(
@@ -291,7 +291,7 @@ accepted = session.execute(
     type_="ticker",
     prepare_job_id=prepare_job_id,
     strategy_id=strategy_id,
-    attach_context={"risk.score": "72"},
+    attach_context={"risk.score": 72, "risk.enabled": True},
 )
 
 sweep = session.sweep(
@@ -300,7 +300,7 @@ sweep = session.sweep(
     request_id=prepare_job_id,
     strategy_id=strategy_id,
     params={"maxRisk": {"values": [40, 60, 80]}},
-    attach_context={"risk.score": "72"},
+    attach_context={"risk.score": 72, "risk.enabled": True},
 )
 ```
 
@@ -308,6 +308,29 @@ The map is part of the job or sweep: the same request with another map is anothe
 `sweep_id`, and a request without it keeps the id it had. A sweep gives the same map to every run,
 at every offset and in every walk-forward fold. The JSON of a backtest result echoes it as
 `attachContext`, and a sweep result echoes it as `attach_context`. A sweep group does not take it yet.
+
+## Check a sweep before submitting it
+
+```python
+from qtsurfer_sdk import ExecuteSweepRequest
+
+body = ExecuteSweepRequest.from_dict({
+    "strategyId": strategy_id,
+    "sweep": {"params": {"maxRisk": {"values": [40, 60, 80]}}, "sampler": "grid"},
+    "offsets": ["1m", "5m"],
+})
+check = session.validate_sweep(
+    exchange_id="binance", type_="ticker", request_id=prepare_job_id, body=body
+)
+if check is not None:
+    for entry in check.out_of_range:
+        print(entry.offset, entry.reason)
+    print(check.grid_size, check.total_runs, check.shards)
+```
+
+Validation queues no work and does not reserve capacity. A sweep reports completed, failed and
+cancelled counts in its progress. Cancelling an already completed or partial sweep preserves
+its terminal status. The `store_signals` option has no effect on sweeps.
 
 ## Sweep several datasets at once
 

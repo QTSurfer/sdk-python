@@ -13,10 +13,12 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeVar
 
 import httpx
 from qtsurfer.api.client import AuthenticatedClient as _GenAuthClient
+from qtsurfer.api.client import Client
 from qtsurfer.api.client._generated.api.auth.authenticate import (
     sync_detailed as _auth_sync_detailed,
 )
@@ -34,6 +36,7 @@ from qtsurfer.api.client.models import (
     DatasetWithLinks,
     EquityCurveOutMode,
     ExchangeListingPage,
+    ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
     InstrumentCatalogueResponse,
     ListDatasetsResponse200,
@@ -45,7 +48,9 @@ from qtsurfer.api.client.models import (
     LiveRunDetail,
     LiveSignalPage,
     LiveTradePage,
+    PlanList,
     SignalDeliveryPage,
+    SweepValidation,
 )
 
 from qtsurfer_sdk._errors import QTSAuthError
@@ -597,6 +602,16 @@ class AuthenticatedSession:
 
         return wf.sweep(self, **kwargs)
 
+    def validate_sweep(
+        self, *, exchange_id: str, type_: str, request_id: str, body: ExecuteSweepRequest
+    ) -> SweepValidation | None:
+        """Check a prepared sweep without submitting it or consuming quota."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.validate_sweep(
+            self, exchange_id=exchange_id, type_=type_, request_id=request_id, body=body
+        )
+
     def get_sweep_result(self, **kwargs):
         from qtsurfer_sdk import _workflows as wf
 
@@ -789,3 +804,38 @@ def _is_unauthorized(exc: BaseException) -> bool:
     if cause is not None and getattr(cause, "status_code", None) == 401:
         return True
     return False
+
+
+@dataclass(frozen=True)
+class PlanCatalogueSnapshot:
+    """A public plan catalogue or an unchanged response, with its current ETag."""
+
+    catalogue: PlanList | None
+    etag: str | None
+    not_modified: bool
+
+
+def get_plans(*, base_url: str = DEFAULT_BASE_URL) -> PlanList | None:
+    """Read the public catalogue of plan limits without credentials."""
+    return get_plans_snapshot(base_url=base_url).catalogue
+
+
+def get_plans_snapshot(
+    *, base_url: str = DEFAULT_BASE_URL, if_none_match: str | None = None
+) -> PlanCatalogueSnapshot:
+    """Read the public catalogue with its ETag or revalidate a cached copy."""
+    from qtsurfer.api.client.api.account import list_plans
+
+    from qtsurfer_sdk._workflows import _parsed_response
+
+    with Client(base_url=base_url) as client:
+        response = list_plans.sync_detailed(
+            client=client, if_none_match=if_none_match if if_none_match is not None else UNSET
+        )
+    etag = response.headers.get("ETag")
+    if response.status_code == 304:
+        return PlanCatalogueSnapshot(None, etag, not_modified=True)
+    parsed = _parsed_response(response)
+    return PlanCatalogueSnapshot(
+        parsed if isinstance(parsed, PlanList) else None, etag, not_modified=False
+    )

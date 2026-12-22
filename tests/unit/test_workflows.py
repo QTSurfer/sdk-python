@@ -21,6 +21,7 @@ from qtsurfer.api.client._generated.types import UNSET
 from qtsurfer_sdk import (
     EquityCurveOutMode,
     ExecuteSweepGroupResultStatus,
+    ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
     GetSweepGroupResultRank,
     ListExchangeListingsSegment,
@@ -28,6 +29,8 @@ from qtsurfer_sdk import (
     QTSInsufficientScopeError,
     QTSUploadError,
     auth,
+    get_plans,
+    get_plans_snapshot,
 )
 from qtsurfer_sdk import _workflows as wf
 
@@ -1158,7 +1161,7 @@ def test_execute_sends_attach_context_and_leaves_it_out_when_absent(token, httpx
         type_="ticker",
         prepare_job_id="prepare-1",
         strategy_id="strategy-1",
-        attach_context={"risk.score": "72"},
+        attach_context={"risk.score": 72, "risk.enabled": True},
     )
     without_context = token.execute(
         exchange_id="binance",
@@ -1168,7 +1171,7 @@ def test_execute_sends_attach_context_and_leaves_it_out_when_absent(token, httpx
     )
 
     first, second = httpx_mock.get_requests(url=url, method="POST")
-    assert json.loads(first.read())["attachContext"] == {"risk.score": "72"}
+    assert json.loads(first.read())["attachContext"] == {"risk.score": 72, "risk.enabled": True}
     assert "attachContext" not in json.loads(second.read())
     assert with_context.job_id == "job-1"
     assert without_context.job_id == "job-2"
@@ -1390,7 +1393,15 @@ def _group_result(status, **extra):
                 "status": "COMPLETED",
             }
         ],
-        "progress": {"datasetsDone": 1, "datasets": 1, "runsDone": 2, "runs": 2},
+        "progress": {
+            "datasetsDone": 1,
+            "datasets": 1,
+            "runsDone": 2,
+            "runsCompleted": 2,
+            "runsFailed": 0,
+            "runsCancelled": 0,
+            "runs": 2,
+        },
         "leaderboardSize": 2,
         "truncated": False,
         "leaderboard": [
@@ -1593,3 +1604,75 @@ def test_live_paper_exposes_run_info_and_effective_economy(token, httpx_mock):
     effective = paper.accounts[0].effective
     assert effective.emulator.kind == "classic"
     assert effective.economy.percent_amount_to_lock == 50.0
+
+
+def test_get_plans_uses_public_endpoint(httpx_mock):
+    url = f"{BASE}/plans"
+    httpx_mock.add_response(url=url, json={"plans": []})
+    result = get_plans(base_url=BASE)
+    assert result is not None
+    assert result.plans == []
+    request = httpx_mock.get_request(url=url)
+    assert request is not None
+    assert "Authorization" not in request.headers
+
+
+def test_get_plans_snapshot_reuses_the_server_etag(httpx_mock):
+    url = f"{BASE}/plans"
+    etag = '"plans-v1"'
+    httpx_mock.add_response(url=url, headers={"ETag": etag}, json={"plans": []})
+    httpx_mock.add_response(
+        url=url, match_headers={"If-None-Match": etag}, headers={"ETag": etag}, status_code=304
+    )
+
+    first = get_plans_snapshot(base_url=BASE)
+    assert first.catalogue is not None
+    assert first.etag == etag
+    assert not first.not_modified
+
+    cached = get_plans_snapshot(base_url=BASE, if_none_match=first.etag)
+    assert cached.catalogue is None
+    assert cached.etag == etag
+    assert cached.not_modified
+
+
+def test_validate_sweep_returns_diagnostics_and_field_errors(token, httpx_mock):
+    url = f"{BASE}/backtest/binance/ticker/executeSweep/prepare-1/validate"
+    httpx_mock.add_response(
+        url=url,
+        method="POST",
+        json={"totalRuns": 2, "gridSize": 1, "shards": 1, "outOfRange": []},
+    )
+    httpx_mock.add_response(
+        url=url,
+        method="POST",
+        status_code=400,
+        json={
+            "code": 400,
+            "message": "invalid value",
+            "reason": "VALUE_OUT_OF_RANGE",
+            "field": "baseConfig.feeRate",
+        },
+    )
+    body = ExecuteSweepRequest.from_dict(
+        {
+            "strategyId": "strategy-1",
+            "sweep": {"params": {"lookback": {"values": [20]}}},
+            "offsets": ["1m", "5m"],
+        }
+    )
+    args = {"exchange_id": "binance", "type_": "ticker", "request_id": "prepare-1", "body": body}
+
+    check = token.validate_sweep(**args)
+    assert check is not None
+    assert (check.total_runs, check.grid_size, check.shards) == (2, 1, 1)
+    assert check.out_of_range == []
+    first = httpx_mock.get_request(url=url, method="POST")
+    assert first is not None
+    assert json.loads(first.read())["offsets"] == ["1m", "5m"]
+
+    with pytest.raises(QTSError) as exc:
+        token.validate_sweep(**args)
+    assert exc.value.status == 400
+    assert exc.value.field == "baseConfig.feeRate"
+    assert exc.value.reason == "VALUE_OUT_OF_RANGE"

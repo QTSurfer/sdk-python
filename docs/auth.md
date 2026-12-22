@@ -95,3 +95,8 @@ response = session.call(
 )
 payload = response.content
 ```
+
+
+A rate-limited response may include `Retry-After`, exposed as `QTSError.retry_after`. A missing
+header does not supply a retry interval. For a field-specific HTTP 400, read `QTSError.field` and
+`QTSError.reason` to identify what the server rejected.

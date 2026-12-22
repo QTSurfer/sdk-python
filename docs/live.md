@@ -385,3 +385,8 @@ The continuation helper follows the server's cursor and preserves its order and 
 `signal_id` when combining history and real-time delivery. If a cursor expires, catch
 `QTSLiveSignalCursorExpiredError` and restart without the cursor, using its `available_since_ms`
 when provided.
+
+
+A live run's optional `feed` projection reports whether it is fed, subscriptions and their free
+slots, and any warning for an unfed waiting run. An explicit pool emulator on a new paper run
+defaults to `nextClose` when `landing` is omitted.

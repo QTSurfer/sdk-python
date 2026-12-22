@@ -22,6 +22,7 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | OpenAPI operation | SDK method or deliberate endpoint-only access | Guide |
 | --- | --- | --- |
 | `authenticate` | `auth`, `ensure_token`, `refresh`, `TokenStore` | [Auth](auth.md) |
+| `listPlans` | `get_plans`; `get_plans_snapshot` for conditional reads | [Account](account.md) |
 | `getAccount` | `get_account` | [Account](account.md) |
 | `getAccountUsage` | `get_account_usage` | [Account](account.md) |
 | `listExchanges` | `list_exchanges` | [Exchange](exchange.md) |
@@ -41,6 +42,7 @@ The generated `qtsurfer-api-client` provides the endpoint-level surface. The SDK
 | `executeBacktest` | `execute` (`params` for one parameter vector) | [Backtesting](backtesting.md#run-one-parameter-vector) |
 | `getBacktestResult` | `get_backtest_result` (raw HTTP response) | [Backtesting](backtesting.md) |
 | `cancelBacktest` | `cancel_backtest` | [Backtesting](backtesting.md) |
+| `validateSweep` | `validate_sweep` checks the same typed request without submitting it | [Backtesting](backtesting.md) |
 | `executeSweep` | `sweep` | [Backtesting](backtesting.md) |
 | `getSweepResult` | `get_sweep_result` | [Backtesting](backtesting.md) |
 | `cancelSweep` | `cancel_sweep` | [Backtesting](backtesting.md) |

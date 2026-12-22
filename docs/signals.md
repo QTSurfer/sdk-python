@@ -38,3 +38,8 @@ To switch offers, cancel the current subscription and redeem the new code.
 
 Read the [API guide](https://www.qtsurfer.com/docs/developers/api/signals) for the full
 publisher and subscriber workflows, scopes and errors.
+
+
+When sending notice data through the generated client, values may be strings, numbers or booleans.
+The server preserves key case and converts scalar values to text before storing them. Keys that
+differ only by case are refused.
