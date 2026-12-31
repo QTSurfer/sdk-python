@@ -19,7 +19,9 @@ from pytest_httpx import HTTPXMock
 from qtsurfer.api.client._generated.types import UNSET
 
 from qtsurfer_sdk import (
+    BacktestKind,
     EquityCurveOutMode,
+    ExecuteSweepGroupRequest,
     ExecuteSweepGroupResultStatus,
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
@@ -1292,6 +1294,66 @@ def test_sweep_sends_attach_context_and_leaves_it_out_when_absent(token, httpx_m
     assert plain.attach_context is UNSET
 
 
+def test_backtest_history_continuation_preserves_filters(token, httpx_mock):
+    url = f"{BASE}/backtests"
+    filters = {"kind": "sweep", "strategyId": "strategy-1", "limit": 1}
+    httpx_mock.add_response(
+        url=httpx.URL(url, params=filters),
+        json={
+            "backtests": [],
+            "_links": {
+                "next": {
+                    "href": "/v1/backtests?kind=sweep&strategyId=strategy-1&limit=1&cursor=next"
+                }
+            },
+        },
+    )
+    httpx_mock.add_response(
+        url=httpx.URL(url, params={**filters, "cursor": "next"}), json={"backtests": []}
+    )
+
+    page = token.get_backtests(kind=BacktestKind.SWEEP, strategy_id="strategy-1", limit=1)
+    following = token.get_next_backtests(page)
+
+    assert following.backtests == []
+    assert token.get_next_backtests(following) is None
+
+
+def test_validate_sweep_group_sends_the_group_body_without_submitting(token, httpx_mock):
+    url = f"{BASE}/backtest/user/ticker/executeSweepGroup/validate"
+    httpx_mock.add_response(
+        url=url,
+        method="POST",
+        json={
+            "totalRuns": 8,
+            "gridSize": 2,
+            "datasets": [],
+            "offsets": ["1m", "9d"],
+            "outOfRange": [{"datasetId": "ds-2", "offset": "9d", "reason": "After the data ends"}],
+        },
+    )
+    body = {
+        "strategyId": "strategy-1",
+        "datasetIds": ["ds-1", "ds-2"],
+        "offsets": ["9d", "1m"],
+        "sweep": {
+            "params": {"rsiPeriod": {"values": [7, 28]}},
+            "sampler": "grid",
+            "objective": "sharpe",
+        },
+    }
+
+    preview = token.validate_sweep_group(
+        type_="ticker", body=ExecuteSweepGroupRequest.from_dict(body)
+    )
+
+    assert preview.total_runs == 8
+    assert preview.offsets == ["1m", "9d"]
+    assert preview.out_of_range[0].dataset_id == "ds-2"
+    assert preview.out_of_range[0].offset == "9d"
+    assert json.loads(httpx_mock.get_request(url=url, method="POST").read()) == body
+
+
 def test_sweep_group_over_a_collection_with_exclusions(token, httpx_mock):
     url = f"{BASE}/backtest/user/ticker/executeSweepGroup"
     httpx_mock.add_response(
@@ -1342,10 +1404,12 @@ def test_sweep_group_over_explicit_datasets(token, httpx_mock):
         objective="sortino",
         samples=8,
         dataset_ids=["ds-2", "ds-1"],
+        offsets=["1m", "5m"],
     )
 
     body = json.loads(httpx_mock.get_request(url=url, method="POST").read())
     assert body["datasetIds"] == ["ds-2", "ds-1"]
+    assert body["offsets"] == ["1m", "5m"]
     assert body["sweep"]["sampler"] == "random"
     assert body["sweep"]["objective"] == "sortino"
     assert body["sweep"]["samples"] == 8
@@ -1458,7 +1522,7 @@ def test_get_sweep_group_result_polls_to_a_terminal_status_and_reads_run_info(to
         "apiVersion": "1.0.0",
         "contractVersion": "1.0.0",
         "emulator": {"kind": "classic"},
-        "economy": {"funding": 100.0, "feeLeg": "RECEIVED", "percentAmountToLock": 100.0},
+        "economy": {"funding": 100.0, "feeLeg": "RECEIVED", "entryPct": 100.0},
         "configHash": "sha256:" + "0" * 64,
     }
     httpx_mock.add_response(url=url, json=_group_result("RUNNING"))
@@ -1472,7 +1536,7 @@ def test_get_sweep_group_result_polls_to_a_terminal_status_and_reads_run_info(to
     assert done.progress.datasets_done == 1 and done.progress.runs == 2
     assert done.run_info.engine_versions == ["1.2.3"]
     assert done.run_info.emulator.kind == "classic"
-    assert done.run_info.economy.percent_amount_to_lock == 100.0
+    assert done.run_info.economy.entry_pct == 100.0
     assert running.run_info is UNSET
     best, never_entered = done.leaderboard
     assert best.win_rate == 1 and best.by_dataset[0].entered is True
@@ -1495,6 +1559,22 @@ def test_get_sweep_group_result_sends_the_requested_rank(token, httpx_mock, rank
     assert result.status is ExecuteSweepGroupResultStatus.PARTIAL
     assert result.rank.value == expected
     assert result.failed[0].dataset_id == "ds-2"
+
+
+def test_get_sweep_group_result_sends_composite_rank_and_selected_offset(token, httpx_mock):
+    url = f"{BASE}/backtest/user/ticker/executeSweepGroup/group-1"
+    rank = "winRate,totalPnlPct"
+    httpx_mock.add_response(
+        url=httpx.URL(url, params={"rank": rank, "offset": "1m"}),
+        json={**_group_result("COMPLETED", rank=rank), "offset": "1m"},
+    )
+
+    result = token.get_sweep_group_result(
+        type_="ticker", group_id="group-1", rank=rank, offset="1m"
+    )
+
+    assert result.rank == rank
+    assert result.offset == "1m"
 
 
 def test_get_sweep_group_result_unknown_group_raises_qts_error(token, httpx_mock):
@@ -1559,9 +1639,14 @@ def test_get_sweep_result_exposes_attach_context_and_run_info(token, httpx_mock)
     )
 
     result = token.get_sweep_result(
-        exchange_id="binance", type_="ticker", request_id="prepare-1", sweep_id="sweep-1"
+        exchange_id="binance",
+        type_="ticker",
+        request_id="prepare-1",
+        sweep_id="sweep-1",
+        rank="winRate,totalPnlPct",
     )
 
+    assert httpx_mock.get_requests()[-1].url.params["rank"] == "winRate,totalPnlPct"
     assert result.attach_context["risk.score"] == "72"
     assert result.run_info.engine_versions == ["1.2.3"]
     assert result.run_info.config_hash.startswith("sha256:")
@@ -1578,6 +1663,7 @@ def test_live_paper_exposes_run_info_and_effective_economy(token, httpx_mock):
                 "engineVersions": ["1.2.3"],
                 "firstDataAt": 1_728_000_000,
             },
+            "unfunded": [{"instrument": "ETH/EUR", "currency": "EUR", "sinceMs": 1200}],
             "accounts": [
                 {
                     "currency": "USDT",
@@ -1585,11 +1671,14 @@ def test_live_paper_exposes_run_info_and_effective_economy(token, httpx_mock):
                     "equity": 1000.0,
                     "realisedPnl": 0.0,
                     "trades": 0,
-                    "gaps": 0,
+                    "gaps": 1,
+                    "lostPositions": [
+                        {"instrument": "BTC/USDT", "base": 0.1, "cost": 50.0, "lostAtMs": 1234}
+                    ],
                     "openPositions": [],
                     "effective": {
                         "emulator": {"kind": "classic"},
-                        "economy": {"feeLeg": "RECEIVED", "percentAmountToLock": 50.0},
+                        "economy": {"feeLeg": "RECEIVED", "entryPct": 50.0},
                     },
                 }
             ],
@@ -1601,9 +1690,11 @@ def test_live_paper_exposes_run_info_and_effective_economy(token, httpx_mock):
     assert paper.run_info.config_hash == PAPER_RUN_INFO["configHash"]
     assert paper.run_info.engine_versions == ["1.2.3"]
     assert paper.run_info.first_data_at == 1_728_000_000
+    assert paper.unfunded[0].currency == "EUR"
+    assert paper.accounts[0].lost_positions[0].instrument == "BTC/USDT"
     effective = paper.accounts[0].effective
     assert effective.emulator.kind == "classic"
-    assert effective.economy.percent_amount_to_lock == 50.0
+    assert effective.economy.entry_pct == 50.0
 
 
 def test_get_plans_uses_public_endpoint(httpx_mock):

@@ -2,6 +2,26 @@
 
 All notable changes to `qtsurfer-sdk` are documented here.
 
+## [0.18.0] — 2026-12-31
+
+### Added
+
+- Browse retained backtests, sweeps and sweep groups with `get_backtests` and
+  `get_next_backtests`, with optional kind and strategy filters.
+- Preview a group without submitting it with `validate_sweep_group`. Submit a group across
+  several attach offsets and select an offset when reading the result. Rank groups and
+  multi-offset sweeps with a comma-separated list of metrics.
+- Set initial funding by quote currency for backtests, sweeps and live paper runs. Read
+  each group dataset's funding and currency, each paper account's lost positions, and each
+  live paper run's unfunded instruments.
+
+### Changed
+
+- Adopt OpenAPI 0.128.108. Use `entry_pct` on typed response economy models. The API still
+  accepts `percent_amount_to_lock` in requests during migration.
+- Weekly and 13-week bars now open Monday at 00:00 UTC. An explicit `lockPcnt` strategy
+  parameter takes precedence over the shared entry percentage.
+
 ## [0.17.0] — 2026-12-22
 
 ### Added

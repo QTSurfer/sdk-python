@@ -33,8 +33,9 @@ The hand-written guides mirror the SDK family structure.
 - [Signal channels](https://github.com/QTSurfer/sdk-python/blob/main/docs/signals.md)
 - [API coverage](https://github.com/QTSurfer/sdk-python/blob/main/docs/api-coverage.md)
 
-Use `get_plans()` to compare public plan limits and `session.validate_sweep()` to check a prepared
-sweep before submitting it.
+Use `get_plans()` to compare public plan limits, `session.get_backtests()` to find retained
+results, and `session.validate_sweep()` or `session.validate_sweep_group()` to check a sweep
+before submitting it.
 
 ## Installation
 

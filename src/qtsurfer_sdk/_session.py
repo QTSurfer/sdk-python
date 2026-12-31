@@ -29,6 +29,8 @@ from qtsurfer.api.client._generated.models import (
 )
 from qtsurfer.api.client._generated.types import UNSET, Response, Unset
 from qtsurfer.api.client.models import (
+    BacktestKind,
+    BacktestList,
     Collection,
     CollectionDeleted,
     CollectionList,
@@ -36,6 +38,7 @@ from qtsurfer.api.client.models import (
     DatasetWithLinks,
     EquityCurveOutMode,
     ExchangeListingPage,
+    ExecuteSweepGroupRequest,
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
     InstrumentCatalogueResponse,
@@ -50,6 +53,7 @@ from qtsurfer.api.client.models import (
     LiveTradePage,
     PlanList,
     SignalDeliveryPage,
+    SweepGroupValidation,
     SweepValidation,
 )
 
@@ -587,6 +591,27 @@ class AuthenticatedSession:
 
         return wf.execute(self, **kwargs)
 
+    def get_backtests(
+        self,
+        *,
+        kind: str | BacktestKind | None = None,
+        strategy_id: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> BacktestList | None:
+        """Page your backtests, sweeps and sweep groups in submission order, newest first."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_backtests(
+            self, kind=kind, strategy_id=strategy_id, limit=limit, cursor=cursor
+        )
+
+    def get_next_backtests(self, page: BacktestList) -> BacktestList | None:
+        """Read the next history page, or return ``None`` after the last page."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.get_next_backtests(self, page)
+
     def get_backtest_result(self, **kwargs):
         from qtsurfer_sdk import _workflows as wf
 
@@ -636,6 +661,14 @@ class AuthenticatedSession:
         from qtsurfer_sdk import _workflows as wf
 
         return wf.sweep_group(self, **kwargs)
+
+    def validate_sweep_group(
+        self, *, type_: str, body: ExecuteSweepGroupRequest
+    ) -> SweepGroupValidation | None:
+        """Check a sweep group without submitting jobs or consuming execution quota."""
+        from qtsurfer_sdk import _workflows as wf
+
+        return wf.validate_sweep_group(self, type_=type_, body=body)
 
     def get_sweep_group_result(self, **kwargs):
         from qtsurfer_sdk import _workflows as wf

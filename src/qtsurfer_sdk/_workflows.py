@@ -29,6 +29,8 @@ from qtsurfer.api.client._generated.models import (
     AccountUsage,
     AttachContext,
     AttachLiveSourceRequest,
+    BacktestKind,
+    BacktestList,
     CancelSweepGroupResponse200,
     Collection,
     CollectionCreateRequest,
@@ -53,7 +55,6 @@ from qtsurfer.api.client._generated.models import (
     ExecuteSweepRequest,
     GetLiveRunPaperEquityMeasure,
     GetLiveRunSignalsOrder,
-    GetSweepGroupResultRank,
     InstrumentListResponse,
     InsufficientScopeError,
     ListDatasetsResponse200,
@@ -80,6 +81,7 @@ from qtsurfer.api.client._generated.models import (
     SignalDeliveryPage,
     StartLiveRequest,
     SweepBaseConfig,
+    SweepGroupValidation,
     SweepSpecRequest,
     SweepSpecRequestObjective,
     SweepSpecRequestParams,
@@ -91,6 +93,7 @@ from qtsurfer.api.client._generated.models import (
     WalkForwardRequest,
 )
 from qtsurfer.api.client._generated.types import UNSET, Response, Unset
+from qtsurfer.api.client.models import GetSweepGroupResultRank
 
 from qtsurfer_sdk._errors import (
     QTSCompileError,
@@ -374,7 +377,8 @@ def get_live_run_trades(
 
 def _continuation_query(
     page: (
-        ExchangeListingPage
+        BacktestList
+        | ExchangeListingPage
         | SignalDeliveryPage
         | LiveInstrumentPage
         | LiveTradePage
@@ -900,6 +904,44 @@ def get_strategy_code(session: AuthenticatedSession, strategy_id: str) -> str:
 # ---------------------------------------------------------------- backtest
 
 
+def get_backtests(
+    session: AuthenticatedSession,
+    *,
+    kind: str | BacktestKind | None = None,
+    strategy_id: str | None = None,
+    limit: int | None = None,
+    cursor: str | None = None,
+) -> BacktestList | None:
+    """Page the caller's backtests, sweeps and sweep groups, newest first."""
+    from qtsurfer.api.client.api.backtesting import list_backtests
+
+    parsed = _parsed_call(
+        session,
+        lambda client: list_backtests.sync_detailed(
+            client=client,
+            kind=BacktestKind(kind) if kind is not None else UNSET,
+            strategy_id=strategy_id if strategy_id is not None else UNSET,
+            limit=limit if limit is not None else UNSET,
+            cursor=cursor if cursor is not None else UNSET,
+        ),
+    )
+    return parsed if isinstance(parsed, BacktestList) else None
+
+
+def get_next_backtests(session: AuthenticatedSession, page: BacktestList) -> BacktestList | None:
+    """Read the next page, preserving the link's filters and page size."""
+    query = _continuation_query(page)
+    if query is None:
+        return None
+    return get_backtests(
+        session,
+        kind=query.get("kind"),
+        strategy_id=query.get("strategyId"),
+        limit=int(query["limit"]) if "limit" in query else None,
+        cursor=query["cursor"],
+    )
+
+
 def prepare(
     session: AuthenticatedSession,
     *,
@@ -1113,9 +1155,14 @@ def get_sweep_result(
     request_id: str,
     sweep_id: str,
     offset: str | None = None,
+    rank: str | None = None,
     **params: Any,
 ):
-    """Read sweep progress and rankings, or the leaderboard at a single simulated offset."""
+    """Read sweep progress and rankings, or the leaderboard at a single simulated offset.
+
+    For a robust multi-offset result, send comma-separated ``rank`` metrics in priority order
+    to sort across offsets and read each vector's ``across_offsets`` metrics.
+    """
     from qtsurfer.api.client._generated.api.backtesting import get_sweep_result
 
     ds = DataSourceType(type_)
@@ -1128,6 +1175,7 @@ def get_sweep_result(
             sweep_id,
             client=c,
             offset=offset if offset is not None else UNSET,
+            rank=rank if rank is not None else UNSET,
             **params,
         ),
     )
@@ -1214,14 +1262,16 @@ def sweep_group(
     dataset_ids: Sequence[str] | None = None,
     base_config: SweepBaseConfig | None = None,
     offset: str | None = None,
+    offsets: Sequence[str] | None = None,
     attach_delay: str | None = None,
 ) -> ExecuteSweepGroupAccepted | None:
     """Sweep one grid over several of your datasets and rank each vector across all of them.
 
     Name the datasets in exactly one of two ways: ``collection_id`` (optionally with
     ``exclude_dataset_ids``) or ``dataset_ids``. Nothing is prepared first; every dataset runs
-    over the whole span of its current version. ``offset`` and ``attach_delay`` apply to every
-    dataset. The accepted response carries the frozen dataset list and the ``group_id``.
+    over the whole span of its current version. Set ``offset`` for a single attach or
+    ``offsets`` for several attaches on every dataset. ``attach_delay`` applies to each.
+    The accepted response carries the frozen dataset list and the ``group_id``.
     """
     from qtsurfer.api.client._generated.api.backtesting import execute_sweep_group
 
@@ -1246,6 +1296,7 @@ def sweep_group(
         ),
         dataset_ids=list(dataset_ids) if dataset_ids is not None else UNSET,
         offset=offset if offset is not None else UNSET,
+        offsets=list(offsets) if offsets is not None else UNSET,
         attach_delay=attach_delay if attach_delay is not None else UNSET,
     )
     ds = DataSourceType(type_)
@@ -1255,34 +1306,58 @@ def sweep_group(
     )
 
 
+def validate_sweep_group(
+    session: AuthenticatedSession, *, type_: str, body: ExecuteSweepGroupRequest
+) -> SweepGroupValidation | None:
+    """Preview a group's datasets, total runs and out-of-range offsets without queuing it."""
+    from qtsurfer.api.client.api.backtesting import validate_sweep_group as endpoint
+
+    source_type = DataSourceType(type_)
+    parsed = _parsed_call(
+        session,
+        lambda client: endpoint.sync_detailed(source_type, client=client, body=body),
+    )
+    return parsed if isinstance(parsed, SweepGroupValidation) else None
+
+
 def get_sweep_group_result(
     session: AuthenticatedSession,
     *,
     type_: str,
     group_id: str,
-    rank: str | GetSweepGroupResultRank | None = None,
+    rank: str | None = None,
+    offset: str | None = None,
 ) -> ExecuteSweepGroupResult | None:
-    """Read a group's status, progress and cross-dataset leaderboard.
+    """Read a group's progress and leaderboard, optionally at one attach offset.
 
-    ``rank`` is ``winRate`` (the default), ``profitRatio`` or ``total``. While the group is
-    ``RUNNING`` the leaderboard counts only the datasets that have finished; read again until
-    its status is no longer ``RUNNING``.
+    Supply ``rank`` as comma-separated ``winRate``, ``profitRatio`` and ``totalPnlPct``
+    metrics in priority order. ``total`` remains an alias for ``totalPnlPct``.
     """
-    from qtsurfer.api.client._generated.api.backtesting import get_sweep_group_result as endpoint
+    from qtsurfer.api.client.api.backtesting import get_sweep_group_result as endpoint
 
     ds = DataSourceType(type_)
-    return cast(
-        ExecuteSweepGroupResult | None,
-        _parsed_call(
-            session,
-            lambda c: endpoint.sync_detailed(
-                ds,
-                group_id,
-                client=c,
-                rank=GetSweepGroupResultRank(rank) if rank is not None else UNSET,
-            ),
+    if rank is not None:
+        for metric in rank.split(","):
+            if metric != "totalPnlPct":
+                GetSweepGroupResultRank(metric)
+    parsed = _parsed_call(
+        session,
+        lambda client: endpoint.sync_detailed(
+            ds,
+            group_id,
+            client=client,
+            rank=rank if rank is not None else UNSET,
+            offset=offset if offset is not None else UNSET,
         ),
     )
+    if not isinstance(parsed, ExecuteSweepGroupResult):
+        return None
+    # Keep the original enum values usable by callers while accepting new composite ranks.
+    try:
+        parsed.rank = GetSweepGroupResultRank(parsed.rank)
+    except ValueError:
+        pass
+    return parsed
 
 
 def cancel_sweep_group(

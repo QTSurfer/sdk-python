@@ -149,7 +149,8 @@ The account plan determines which cadences a managed import can use and its defa
 `DatasetImportRequestCadence(...)`: `1s`, `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`,
 `4h`, `8h`, `12h`, `1d`, `1w`, `1q` for CEX ticker or kline imports. A finer cadence than the
 range holds, or an inexact multiple, fails asynchronously; `state.error` names the finest available
-cadence. A mixed-history range is uniformly coarsened when cadence is omitted.
+cadence. A mixed-history range is uniformly coarsened when cadence is omitted. `1w` and `1q`
+bars open on Mondays at 00:00 UTC, with 13 weeks per `1q` bar.
 
 DEX imports produce candles at the requested cadence, or at the plan default when omitted. The
 exception is a plan that includes the source's native rate: omitting `cadence` then keeps per-trade

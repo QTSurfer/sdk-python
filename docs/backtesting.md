@@ -17,7 +17,8 @@ Managed `ticker`, `funding`, and `kline` preparations accept the same fifteen la
 `1w`, `1q`. The account plan determines which cadences are available and its default; omission
 uses that default. A cadence outside the plan returns `402` (`PlanRequiredError`, non-retryable)
 with an optional upgrade URL. `prepare()` returns `PrepareAccepted`, whose `cadence` is the value
-actually selected. Kline cadence selects bar width once at preparation.
+actually selected. Kline cadence selects bar width once at preparation. `1w` and `1q` bars
+open on Mondays at 00:00 UTC. `1q` spans 13 weeks.
 Dataset preparation defaults to its version's cadence and accepts an exact multiple
 of that cadence; `rt` data can be resampled to any fixed cadence.
 For `exchange_id="user"`, `type_="kline"` requires the selected ready dataset version to have
@@ -66,6 +67,21 @@ response = session.get_backtest_result(
 )
 if response.status_code == 202:
     session.cancel_backtest(exchange_id="binance", type_="ticker", job_id=execution.job_id)
+```
+
+## Browse backtest history
+
+`get_backtests(kind=None, strategy_id=None, limit=None, cursor=None)` lists your retained
+backtests, sweeps and sweep groups newest first. It requires the `backtests:read` scope. The
+optional `kind` is `backtest`, `sweep` or `group`. Each summary includes its status and result
+link. The list excludes prepares and a group's child sweeps.
+
+```python
+page = session.get_backtests(kind="sweep", strategy_id=strategy_id, limit=20)
+while page is not None:
+    for result in page.backtests:
+        print(result.kind, result.status, result.field_links.result.href)
+    page = session.get_next_backtests(page)
 ```
 
 ## Poll, and wait out a `429`
@@ -256,7 +272,9 @@ date-times). It cannot be combined with a single `offset` or with walk-forward. 
 leaderboard ranks each vector at its worst offset and carries its rows in `by_offset`. Request
 `order=natural` through the generated order enum for a flat leaderboard. Pass one of the sweep's
 offsets to `get_sweep_result(..., offset=...)` or `get_sweep_sensitivity(..., offset=...)` to read
-the selected offset alone.
+the selected offset alone. On the combined result, pass `rank="winRate,totalPnlPct"` to rank by
+metrics computed across offsets instead of the worst offset. Each vector then includes
+`across_offsets`.
 
 ## Execution and trade outcomes
 
@@ -352,13 +370,33 @@ version, so there is no `exchange_id`, `request_id`, `from_` or `to`.
 | `dataset_ids` | `None` | The datasets to run, at least two. |
 | `base_config` | `None` | A `SweepBaseConfig` shared by every trial of every dataset. |
 | `offset` | `None` | Attach every dataset late, as for `sweep`; omitted attaches on the first data point. |
-| `attach_delay` | `None` | The server default is `0s`; it adds to `offset`. |
+| `offsets` | `None` | Run every dataset at 2–16 distinct attach offsets of the same kind, all durations or all date-times. |
+| `attach_delay` | `None` | The server default is `0s`; it adds to the attach offsets. |
 
 Name the datasets in exactly one of two ways, `collection_id` (optionally with
 `exclude_dataset_ids`) or `dataset_ids`. Sending both, neither, or `exclude_dataset_ids` alone, a
-group of fewer than two datasets, `offsets`, walk-forward or `attach_context` is `400`. A dataset
-that cannot be run is never skipped silently: the `400` names every one and why, and nothing is
-created.
+group of fewer than two datasets, walk-forward or `attach_context` is `400`. Choose either
+`offset` or `offsets`. A dataset that cannot be run produces a `400` giving the reason.
+
+Use `validate_sweep_group` with the same typed payload to resolve dataset versions, count runs
+and find out-of-range offsets without queuing a group. The run count is the grid size multiplied
+by the number of datasets and attach offsets. The server returns offsets in chronological order.
+
+```python
+from qtsurfer_sdk import ExecuteSweepGroupRequest
+
+body = ExecuteSweepGroupRequest.from_dict({
+    "strategyId": strategy_id,
+    "datasetIds": [dataset_a, dataset_b],
+    "sweep": {"params": {"rsiPeriod": {"values": [7, 28]}}, "sampler": "grid", "objective": "sharpe"},
+    "offsets": ["1m", "7m"],
+})
+preview = session.validate_sweep_group(type_="ticker", body=body)
+if preview is not None:
+    print(preview.total_runs)
+    for problem in preview.out_of_range:
+        print(problem.dataset_id, problem.offset, problem.reason)
+```
 
 The submit freezes the selection and returns an `ExecuteSweepGroupAccepted` with the `group_id`,
 `queued`, `grid_size`, `total_runs`, the effective `seed`, and the `datasets` in ascending
@@ -399,10 +437,12 @@ for vector in result.leaderboard:
 session.cancel_sweep_group(type_="ticker", group_id=group.group_id)
 ```
 
-`get_sweep_group_result(type_, group_id, rank=None)` takes `rank` as `winRate` (the server default
-when omitted), `profitRatio` or `total`, as text or as `GetSweepGroupResultRank`. Any other text
-raises `ValueError` before a request is sent. It is the only query option: the leaderboard is ranked by the group's own figures, not by
-`objective`.
+`get_sweep_group_result(type_, group_id, rank=None, offset=None)` orders the leaderboard with
+`winRate`, `profitRatio` and `totalPnlPct` in descending order. Use comma-separated metrics in
+priority order, such as `rank="winRate,totalPnlPct"`. Omitted metrics break ties in the default
+order of `winRate`, `profitRatio` and `totalPnlPct`. `total` remains an alias for `totalPnlPct`,
+and the single-metric `GetSweepGroupResultRank` values still work. With a multi-offset group,
+pass an `offset` from the group's `offsets` to read its own leaderboard.
 
 | `status` | Terminal | Meaning |
 | --- | --- | --- |
@@ -433,7 +473,10 @@ does a vector that never lost on any dataset it entered, which has no `profit_ra
 the best on it. `entries` tells the cases apart. Sums are of `pnl_pct`, never `pnl`, because a
 collection mixes currencies; `pnl` is for reading one dataset at a time. `grid_ix` is the vector's
 `run_ix` in each dataset's own sweep, which you open with that dataset's `request_id` and `sweep_id`
-through `get_sweep_result` and `get_sweep_run_equity_curve`.
+through `get_sweep_result` and `get_sweep_run_equity_curve`. For a multi-offset group, `runs`
+counts the dataset-offset trials and each cell includes its `offset`. Compute the underlying
+`run_ix` as `offset_ix * grid_size + grid_ix`, using the offset's zero-based index in the group's
+ordered `offsets`.
 
 ## Run info
 
@@ -444,3 +487,13 @@ question. It is on the typed results of `get_sweep_result` and `get_sweep_group_
 `runInfo` of a backtest result's JSON, which adds `firstDataAt`. A result stored before the block
 existed has none, so on a typed result it is `UNSET`. Paper runs carry a `run_info` too; see the
 [live guide](live.md).
+
+Set `SweepBaseConfig.initial_funding` to one amount or use `FundingByCurrency.from_dict({"SOL": 10,
+"WETH": 0.5})` to set amounts by quote currency. Each group dataset reports its own `currency`
+and `funding`; the group-wide `run_info.economy.funding` is omitted when amounts differ.
+
+Use `entry_pct` to size each entry. An explicit `lockPcnt` strategy parameter or sweep axis
+sets the size for its run. The old request field `percent_amount_to_lock` is deprecated.
+Send only one field. Responses use `entry_pct` on typed economy models and `entryPct` in JSON.
+Economy settings outside their allowed ranges raise `QTSError` with status `400` and the
+rejected `field` when reported by the API.

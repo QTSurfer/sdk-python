@@ -184,12 +184,16 @@ Paper trading is opt-in. Add a `LivePaperConfig` to the start request to simulat
 positions, fees, and equity without submitting exchange orders. By default, each quote currency
 gets a separate account; set `accounts=LivePaperConfigAccounts.INSTRUMENT` for one independent
 account per instrument. The defaults are 100 units of initial funding, a 0.001 fee rate, and
-separate paper output.
+separate paper output. Supply `initial_funding` as one amount or a `FundingByCurrency`
+map with amounts for the quote currencies to simulate. `entry_pct` sizes each entry. The
+server still accepts the deprecated `percent_amount_to_lock` request field on its own and
+returns `entry_pct` in the typed paper configuration and effective economy.
 Set `output=MIX` only when paper events also need to appear in retained signals; that still requires
 signal relay and uses account storage.
 
 ```python
 from qtsurfer.api.client.models import (
+    FundingByCurrency,
     LivePaperConfig,
     LivePaperConfigAccounts,
     LivePaperConfigOutput,
@@ -202,9 +206,9 @@ run = session.start_live(
         sources=[source],
         name="ETH paper run",
         paper=LivePaperConfig(
-            initial_funding=1_000,
+            initial_funding=FundingByCurrency.from_dict({"USDT": 1_000, "EUR": 750}),
             fee_rate=0.001,
-            percent_amount_to_lock=20,
+            entry_pct=20,
             output=LivePaperConfigOutput.MIX,
             accounts=LivePaperConfigAccounts.INSTRUMENT,
         ),
@@ -219,6 +223,10 @@ Without a `paper` block, paper reads raise `QTSError` with status `404`.
 `get_live_run_paper(run_id)` reads the current snapshot, including per-instrument realised PnL,
 position marks, and account/instrument unrealised and total PnL where available. An open position
 is valued at its instrument's price in the account's latest mark when that mark contains it.
+`lost_positions` names positions the account could not rebuild after a restart. `gaps` counts
+these losses. Instruments whose quote currency has no funding appear in `unfunded`, and other
+instruments continue to be simulated. When `output=MIX`, trade hints for unfunded instruments
+produce `refused` items.
 
 The snapshot's `run_info` says what produced the run: `api_version`, `contract_version`, a
 `config_hash` of the strategy and `paper` block, and `engine_versions` and `first_data_at` where
